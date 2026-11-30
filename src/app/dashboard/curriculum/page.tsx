@@ -3,18 +3,11 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
-  ArrowLeft,
   ArrowRight,
   Award,
   BookOpen,
-  CheckCircle2,
   ChevronRight,
   Clock,
-  Eye,
-  HelpCircle,
-  Layers,
-  Lock,
-  Sparkles,
   Trophy,
 } from "lucide-react";
 import {
@@ -72,14 +65,6 @@ function MemberCurriculumPathwayInner() {
     return currentCourse.months.find((m) => m.monthNumber === selectedMonthNumber) || null;
   }, [currentCourse, selectedMonthNumber]);
 
-  const liveStats = useMemo(() => {
-    const allClasses = currentCourse.months.flatMap((m) => m.classes);
-    const liveClasses = allClasses.filter((c) => c.status === "live" && c.slideCount > 0);
-    const totalSlides = liveClasses.reduce((sum, c) => sum + c.slideCount, 0);
-    const viewedSlides = liveClasses.reduce((sum, c) => sum + (viewedByClass[c.id]?.length || 0), 0);
-    return { liveCount: liveClasses.length, totalSlides, viewedSlides };
-  }, [currentCourse, viewedByClass]);
-
   const handleSelectCourse = (courseId: CourseTrackId) => {
     setSelectedCourseId(courseId);
     setSelectedMonthNumber(null);
@@ -93,117 +78,74 @@ function MemberCurriculumPathwayInner() {
 
   return (
     <div className={styles.page}>
-      {/* Hero Banner */}
+      {/* Page heading */}
       <section className={styles.heroCard}>
         <div className={styles.heroLeft}>
-          <span className={styles.heroEyebrow}>
-            <BookOpen size={13} />
-            <span>Member-Only Robotics Learning Pathway</span>
-          </span>
-          <h1 className={styles.heroTitle}>{currentCourse.name} Pathway</h1>
-          <p className={styles.heroDesc}>{currentCourse.tagline}</p>
-        </div>
-
-        <div className={styles.heroStats}>
-          <div className={styles.statChip}>
-            <span className={styles.statVal}>{liveStats.liveCount}</span>
-            <span className={styles.statLabel}>Live Classes</span>
-          </div>
-          <div className={styles.statChip}>
-            <span className={styles.statVal}>{liveStats.totalSlides}</span>
-            <span className={styles.statLabel}>View-Only Slides</span>
-          </div>
-          <div className={styles.statChip}>
-            <span className={styles.statVal}>
-              {liveStats.totalSlides > 0 ? Math.round((liveStats.viewedSlides / liveStats.totalSlides) * 100) : 0}%
-            </span>
-            <span className={styles.statLabel}>Your Progress</span>
-          </div>
+          <span className={styles.heroEyebrow}>YOUR LEARNING SPACE</span>
+          <h1 className={styles.heroTitle}>Classes</h1>
+          <p className={styles.heroDesc}>
+            Explore {currentCourse.name} classes, see what you’ll build, and open the lesson slides.
+          </p>
         </div>
       </section>
 
-      {/* Course Track Selector (Junior Explorers Live + Little Makers & Senior Builders Options Ready) */}
-      <section className={styles.trackRow} aria-label="Course Tracks">
-        {CURRICULUM_COURSES.map((course) => {
-          const isSelected = course.id === currentCourse.id;
-          return (
-            <button
-              key={course.id}
-              type="button"
-              onClick={() => handleSelectCourse(course.id)}
-              className={`${styles.trackCard} ${isSelected ? styles.trackCardActive : ""}`}
-            >
-              <div className={styles.trackTop}>
-                <span className={styles.trackName}>{course.name}</span>
-                <span className={course.status === "live" ? styles.badgeLive : styles.badgeUpcoming}>
-                  {course.status === "live" ? "Month 1 Live" : "Ready • Soon"}
-                </span>
-              </div>
-              <div className={styles.trackMeta}>
-                {course.gradeBand} • {course.ageRange}
-              </div>
-              <div className={styles.trackMeta} style={{ color: "#71717a", fontWeight: 500 }}>
-                {course.durationLabel}
-              </div>
-            </button>
-          );
-        })}
+      {/* Course selector */}
+      <section aria-label="Choose your class group">
+        <h2 className={styles.sectionTitle}>Choose your class group</h2>
+        <div className={styles.trackRow}>
+          {CURRICULUM_COURSES.map((course) => {
+            const isSelected = course.id === currentCourse.id;
+            return (
+              <button
+                key={course.id}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => handleSelectCourse(course.id)}
+                className={`${styles.trackCard} ${isSelected ? styles.trackCardActive : ""}`}
+              >
+                <div className={styles.trackTop}>
+                  <span className={styles.trackName}>{course.name}</span>
+                  <span className={course.status === "live" ? styles.badgeLive : styles.badgeUpcoming}>
+                    {course.status === "live" ? "Available" : "Coming soon"}
+                  </span>
+                </div>
+                <div className={styles.trackMeta}>
+                  {course.gradeBand} <span aria-hidden="true">·</span> {course.ageRange}
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </section>
-
-      {/* View-Only Study & Question Info Strip */}
-      <div className={styles.viewOnlyInfoBar}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <Eye size={16} />
-          <span>
-            <strong>View-Only Slide Study:</strong> Click any month → click a class → study slides page by page.
-            Slides cannot be downloaded or edited.
-          </span>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 6, color: "#6b0f24" }}>
-          <HelpCircle size={15} />
-          <span>Have a doubt on any slide? Tap <strong>Ask Question</strong> inside the slide viewer for next class!</span>
-        </div>
-      </div>
 
       {/* Breadcrumb Trail */}
-      <nav className={styles.pathBreadcrumb} aria-label="Pathway Breadcrumb">
+      <nav className={styles.pathBreadcrumb} aria-label="Class navigation">
         <div className={styles.crumbTrail}>
-          <button type="button" className={styles.crumbBtn} onClick={() => setSelectedMonthNumber(null)}>
-            <Layers size={15} />
-            <span>{currentCourse.name} Months</span>
-          </button>
+          {selectedMonth ? (
+            <button type="button" className={styles.crumbBtn} onClick={() => setSelectedMonthNumber(null)}>
+              <span>All classes</span>
+            </button>
+          ) : (
+            <span className={styles.crumbCurrent}>Choose a class set</span>
+          )}
           {selectedMonth && (
             <>
               <ChevronRight size={15} />
-              <span className={styles.crumbCurrent}>
-                {selectedMonth.label}: {selectedMonth.title}
-              </span>
+              <span className={styles.crumbCurrent}>{selectedMonth.title}</span>
             </>
           )}
         </div>
-
-        {selectedMonth && (
-          <button type="button" className={styles.backMonthBtn} onClick={() => setSelectedMonthNumber(null)}>
-            <ArrowLeft size={14} />
-            <span>All Months</span>
-          </button>
-        )}
       </nav>
 
-      {/* =================================================================== */}
-      {/* LEVEL 1: MONTH PATHWAY VIEW                                         */}
-      {/* =================================================================== */}
+      {/* Class sets */}
       {!selectedMonth && (
-        <section className={styles.pathwayTimeline} aria-label="Monthly Learning Pathway">
+        <section className={styles.pathwayTimeline} aria-label="Class sets">
           {currentCourse.months.map((month) => {
             const isLive = month.status === "live";
-            const monthTotalSlides = month.classes.reduce((s, c) => s + c.slideCount, 0);
-            const monthViewedSlides = month.classes.reduce((s, c) => s + (viewedByClass[c.id]?.length || 0), 0);
-
             return (
               <div key={month.id} className={styles.monthNodeRow}>
                 <div className={`${styles.nodeCircle} ${isLive ? styles.nodeCircleLive : styles.nodeCircleUpcoming}`}>
-                  M{month.monthNumber}
+                  {String(month.monthNumber).padStart(2, "0")}
                 </div>
 
                 <div
@@ -220,44 +162,29 @@ function MemberCurriculumPathwayInner() {
                 >
                   <div className={styles.monthBody}>
                     <div className={styles.monthPills}>
-                      <span className={styles.phasePill}>{month.label} • {month.phaseTag}</span>
                       <span className={isLive ? styles.badgeLive : styles.badgeUpcoming}>
-                        {isLive ? "Live Now" : "Upcoming"}
+                        {isLive ? "Available now" : "Coming soon"}
                       </span>
                       <span className={styles.milestonePill}>
                         <Trophy size={12} />
-                        <span>Milestone: {month.milestoneProject}</span>
+                        <span>You’ll build: {month.milestoneProject}</span>
                       </span>
                     </div>
 
                     <h2 className={styles.monthTitle}>{month.title}</h2>
                     <p className={styles.monthSummary}>{month.summary}</p>
 
-                    <div className={styles.monthFootMeta}>
-                      <span>{month.classes.length > 0 ? `${month.classes.length} Weekly Classes` : "Syllabus Ready Soon"}</span>
-                      {isLive && (
-                        <>
-                          <span>•</span>
-                          <span>{monthTotalSlides} View-Only Slides</span>
-                          <span>•</span>
-                          <span style={{ color: "#15803d" }}>
-                            {monthViewedSlides} / {monthTotalSlides} studied
-                          </span>
-                        </>
-                      )}
-                    </div>
                   </div>
 
                   <div className={styles.monthActionCol}>
                     {isLive ? (
                       <span className={styles.openPathBtn}>
-                        <span>Open {month.label} Pathway</span>
-                        <ArrowRight size={16} />
+                        <span>View classes</span>
+                        <ChevronRight size={16} />
                       </span>
                     ) : (
                       <span className={styles.previewPathBtn}>
-                        <Lock size={14} />
-                        <span>Preview Roadmap</span>
+                        <span>Coming soon</span>
                       </span>
                     )}
                   </div>
@@ -273,21 +200,16 @@ function MemberCurriculumPathwayInner() {
       {/* =================================================================== */}
       {selectedMonth && (
         <>
-          {selectedMonth.status !== "live" && (
+          {selectedMonth.status !== "live" && selectedMonth.classes.length > 0 && (
             <div className={styles.upcomingNotice}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <Sparkles size={18} />
-                <span>
-                  <strong>{selectedMonth.label}</strong> is queued on your pathway! Slides for these classes will appear here as we unlock them.
-                </span>
-              </div>
+              <span>Classes for this set are being prepared. They’ll appear here when they’re ready.</span>
               {currentCourse.id === "junior_explorers" && (
                 <button
                   type="button"
                   className={styles.openPathBtn}
                   onClick={() => setSelectedMonthNumber(1)}
                 >
-                  <span>Go to Month 1 (Live Now)</span>
+                  <span>View available classes</span>
                   <ArrowRight size={15} />
                 </button>
               )}
@@ -297,15 +219,13 @@ function MemberCurriculumPathwayInner() {
           {selectedMonth.classes.length === 0 ? (
             <div className={styles.upcomingNotice}>
               <span>
-                The <strong>{currentCourse.name} — {selectedMonth.label}</strong> course slot is set up and ready. Lesson slides will be uploaded here soon!
+                Classes for {currentCourse.name} are coming soon.
               </span>
             </div>
           ) : (
-            <section className={styles.pathwayTimeline} aria-label="Classes in Selected Month">
+            <section className={styles.pathwayTimeline} aria-label="Classes in this set">
               {selectedMonth.classes.map((cls) => {
                 const isLive = cls.status === "live" && cls.slideCount > 0;
-                const viewedCount = viewedByClass[cls.id]?.length || 0;
-                const pct = cls.slideCount > 0 ? Math.min(100, Math.round((viewedCount / cls.slideCount) * 100)) : 0;
 
                 return (
                   <div key={cls.id} className={styles.monthNodeRow}>
@@ -328,12 +248,7 @@ function MemberCurriculumPathwayInner() {
                                 Practical Project Day
                               </span>
                             )}
-                            {isLive ? (
-                              <span className={styles.slideCountChip}>
-                                <Eye size={12} />
-                                <span>{cls.slideCount} View-Only Slides</span>
-                              </span>
-                            ) : (
+                            {!isLive && (
                               <span className={styles.badgeUpcoming}>Slides Coming Soon</span>
                             )}
                             <span style={{ fontSize: "0.75rem", color: "#71717a", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 4 }}>
@@ -352,14 +267,13 @@ function MemberCurriculumPathwayInner() {
                             className={styles.openPathBtn}
                             onClick={() => openClassSlides(cls, 1)}
                           >
-                            <Eye size={16} />
-                            <span>View Slides</span>
-                            <ArrowRight size={15} />
+                            <BookOpen size={16} />
+                            <span>View slides</span>
+                            <ChevronRight size={15} />
                           </button>
                         ) : (
                           <button type="button" className={styles.previewPathBtn} disabled>
-                            <Lock size={14} />
-                            <span>Not Published Yet</span>
+                            <span>Coming soon</span>
                           </button>
                         )}
                       </div>
@@ -374,30 +288,11 @@ function MemberCurriculumPathwayInner() {
                         ))}
                       </div>
 
-                      {/* Footer: Progress Bar + Mini Project */}
+                      {/* Build outcome */}
                       <div className={styles.classFooterRow}>
-                        {isLive ? (
-                          <div className={styles.progressWrap}>
-                            <div className={styles.progressTrack}>
-                              <div className={styles.progressFill} style={{ width: `${pct}%` }} />
-                            </div>
-                            <span className={styles.progressLabel}>
-                              {pct === 100 ? (
-                                <span style={{ color: "#15803d", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                                  <CheckCircle2 size={14} /> Completed ({viewedCount}/{cls.slideCount})
-                                </span>
-                              ) : (
-                                `${viewedCount} / ${cls.slideCount} slides viewed`
-                              )}
-                            </span>
-                          </div>
-                        ) : (
-                          <span className={styles.progressLabel}>Planned Build: {cls.projectTitle}</span>
-                        )}
-
                         <span className={styles.milestonePill}>
                           <Trophy size={12} />
-                          <span>Build: {cls.projectTitle}</span>
+                          <span>You’ll build: {cls.projectTitle}</span>
                         </span>
                       </div>
                     </article>

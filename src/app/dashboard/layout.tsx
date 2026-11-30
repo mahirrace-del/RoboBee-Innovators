@@ -21,7 +21,6 @@ import {
   CalendarCheck,
   CheckSquare,
   BookOpen,
-  Compass,
   Cpu,
   Layers,
   ChevronLeft,
@@ -198,8 +197,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const getBreadcrumbLabel = () => {
     if (pathname === "/dashboard") return role === "admin" ? "Overview" : "My workspace";
     if (pathname.startsWith("/dashboard/messages")) return "Messaging & AI Control";
-    if (pathname === "/dashboard/curriculum") return "Learning";
-    if (pathname === "/dashboard/curriculum/reference") return "Field guide";
+    if (pathname === "/dashboard/curriculum") return "Classes";
     if (pathname === "/dashboard/tasks") return "Tasks";
     if (pathname === "/dashboard/attendance") return "Schedule & attendance";
     if (pathname === "/dashboard/competitions") return "Competitions";
@@ -256,33 +254,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           href="/dashboard/curriculum"
           className={isAct("/dashboard/curriculum")}
           onClick={closeSidebar}
-          title="Curriculum Pathway & View-Only Slides"
+          title="Classes and lesson slides"
         >
           <BookOpen size={18} className={styles.navIcon} />
           {!sidebarCollapsed && (
             <>
-              <span className={styles.navLabel}>Curriculum</span>
-              <span className={styles.navPill}>Month 1</span>
+              <span className={styles.navLabel}>Classes</span>
             </>
           )}
         </Link>
-        <Link
-          href="/dashboard/curriculum/reference"
-          className={isAct("/dashboard/curriculum/reference")}
-          onClick={closeSidebar}
-          title="Field Guide & Pinouts"
-        >
-          <Compass size={18} className={styles.navIcon} color="#9c6f18" />
-          {!sidebarCollapsed && (
-            <>
-              <span className={styles.navLabel} style={{ color: "#9c6f18" }}>
-                Field Guide
-              </span>
-              <span className={styles.navPill}>22 Docs</span>
-            </>
-          )}
-        </Link>
-
         {/* SECTION 2: SPRINT & ARENA */}
         {!sidebarCollapsed && <div className={styles.sectionHeading}>PROJECTS &amp; CLASSES</div>}
         <Link
@@ -656,7 +636,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       </div>
 
       {/* Autonomous Website Operations AI Copilot Drawer */}
-      <AICopilotDrawer />
+      {role === "admin" && <AICopilotDrawer />}
 
       {/* Fixed Bottom Glassmorphic Navigation Bar (Dashboard, Messages [Admin Only], Tasks, Class, Profile) */}
       <nav className={styles.mobileBottomNav} aria-label="Mobile Navigation">

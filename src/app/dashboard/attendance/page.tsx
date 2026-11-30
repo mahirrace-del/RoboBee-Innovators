@@ -22,7 +22,7 @@ import { ProtectedSlideViewer } from "@/components/curriculum/ProtectedSlideView
 import styles from "./attendance.module.css";
 import { 
   Calendar, CheckCircle, Clock, Users, BookOpen, 
-  Award, Tv, ArrowRight, Shield, AlertCircle, Sparkles, Check
+  Award, Tv, ArrowRight, Shield, AlertCircle, Check
 } from "lucide-react";
 
 export default function AttendancePage() {
@@ -287,18 +287,6 @@ export default function AttendancePage() {
                   {getLessonForSession(progression.nextSession)?.promise || "Upcoming hands-on robotics session."}
                 </p>
 
-                {/* Pre-Class Reading Hook */}
-                {(() => {
-                  const lesson = getLessonForSession(progression.nextSession);
-                  if (lesson?.fieldGuideLinks?.readBeforeClass?.length) {
-                    return (
-                      <div style={{ padding: '0.65rem 0.85rem', background: 'rgba(245, 184, 0, 0.1)', border: '1px solid rgba(245, 184, 0, 0.25)', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.8rem', color: '#9c6f18' }}>
-                        📖 <strong>Pre-Class Reading:</strong> Review the Field Guide before coming to the lab!
-                      </div>
-                    );
-                  }
-                  return null;
-                })()}
               </>
             ) : (
               <>
@@ -320,15 +308,7 @@ export default function AttendancePage() {
               style={{ flex: 1, justifyContent: 'center' }}
             >
               <BookOpen size={14} />
-              Preview Lesson Material
-            </Link>
-            <Link
-              href="/dashboard/curriculum/reference"
-              className={styles.actionBtn}
-              style={{ flex: 1, justifyContent: 'center' }}
-            >
-              <Sparkles size={14} />
-              Open Field Guide
+              View class slides
             </Link>
           </div>
         </div>
