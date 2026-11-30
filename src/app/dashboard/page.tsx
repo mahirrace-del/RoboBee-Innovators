@@ -729,425 +729,110 @@ export default function DashboardOverview() {
         </>
       )}
 
-      {/* =====================================================================
-          VIEW 2: MEMBER CENTRAL HUB (Personalized Daily Briefing & Floating Dock)
-          ===================================================================== */}
-      {/* Overdue Warning Banner for Borrower */}
-      {myOverdueCheckouts.length > 0 && (
-        <div
-          style={{
-            background: "rgba(239, 68, 68, 0.14)",
-            border: "1px solid rgba(239, 68, 68, 0.45)",
-            borderRadius: "12px",
-            padding: "1rem 1.25rem",
-            marginBottom: "1.5rem",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: "1rem",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-            <AlertTriangle size={22} color="#EF4444" />
-            <div>
-              <strong style={{ color: "#EF4444", fontSize: "0.95rem" }}>
-                Action Required: {myOverdueCheckouts.length} Checked-Out Lab Component(s) Overdue
-              </strong>
-              <div style={{ fontSize: "0.82rem", color: "#27211d" }}>
-                Please return {myOverdueCheckouts.map((c) => c.partName).join(", ")} to the Lab Rack or renew your checkout.
-              </div>
+      {/* Member home: a short, role-aware daily briefing. */}
+      {(!isAdmin || viewMode === "member") && (
+        <section className={styles.memberHub} aria-label="Member home">
+          {myOverdueCheckouts.length > 0 && (
+            <div className={styles.hubAlert} role="status">
+              <AlertTriangle size={18} aria-hidden="true" />
+              <p>
+                <strong>{myOverdueCheckouts.length} lab item{myOverdueCheckouts.length === 1 ? " is" : "s are"} overdue.</strong>{" "}
+                {myOverdueCheckouts.map((item) => item.partName).join(", ")}
+              </p>
+              <Link href="/dashboard/checkout">Review items <ArrowUpRight size={15} aria-hidden="true" /></Link>
+            </div>
+          )}
+
+          {unreadTaskNotifs.length > 0 && (
+            <Link href="/dashboard/tasks" className={styles.hubNotice}>
+              <span className={styles.hubNoticeIcon}><Bell size={17} aria-hidden="true" /></span>
+              <span><strong>{unreadTaskNotifs.length} new task update{unreadTaskNotifs.length === 1 ? "" : "s"}</strong><small>{unreadTaskNotifs[0]?.title || "Open your task board to see what changed."}</small></span>
+              <ArrowUpRight size={16} aria-hidden="true" />
+            </Link>
+          )}
+
+          <div className={styles.hubOverview}>
+            <div className={styles.hubOverviewCopy}>
+              <span className={styles.hubEyebrow}>YOUR ROBOBEE WEEK</span>
+              <h2>Small steps make real robots.</h2>
+              <p>Here’s what’s moving in your learning and builds.</p>
+            </div>
+            <div className={styles.hubScore} aria-label={`${score} innovator experience points`}>
+              <span className={styles.hubScoreValue}>{score}</span>
+              <span className={styles.hubScoreLabel}>XP · {scoreGrade}</span>
+            </div>
+            <div className={styles.hubStats}>
+              <div><strong>{myActiveTasks.length}</strong><span>active tasks</span></div>
+              <div><strong>{attendanceCount}</strong><span>classes attended</span></div>
+              <div><strong>{myCheckouts.length}</strong><span>lab items out</span></div>
+              <div><strong>{myPendingPayments > 0 ? `${myPendingPayments} pending` : "Clear"}</strong><span>dues</span></div>
             </div>
           </div>
-          <Link
-            href="/dashboard/checkout"
-            className={styles.dockBtnPrimary}
-            style={{ padding: "0.5rem 0.95rem", borderRadius: "8px", fontWeight: 800, fontSize: "0.82rem" }}
-          >
-            Return Hardware Now
-          </Link>
-        </div>
+
+          <div className={styles.hubFocusGrid}>
+            <article className={`${styles.hubPanel} ${styles.hubClassPanel}`}>
+              <div className={styles.hubPanelTop}>
+                <span className={styles.hubEyebrow}>NEXT UP</span>
+                {progression.activeSession && <span className={styles.hubLive}><i /> Live now</span>}
+              </div>
+              {progression.activeSession ? (
+                <>
+                  <h3>{progression.activeSession.title}</h3>
+                  <p>{progression.activeSession.lessonCode} · {progression.activeSession.location}</p>
+                  <Link href="/dashboard/attendance" className={styles.hubPrimaryLink}>Open class <ArrowUpRight size={16} aria-hidden="true" /></Link>
+                </>
+              ) : progression.nextSession ? (
+                <>
+                  <h3>{progression.nextSession.title}</h3>
+                  <p>{progression.nextSession.date} · {progression.nextSession.time || "15:30"}</p>
+                  <Link href="/dashboard/attendance" className={styles.hubPrimaryLink}>See schedule <ArrowUpRight size={16} aria-hidden="true" /></Link>
+                </>
+              ) : (
+                <>
+                  <h3>{progression.suggestedNextLesson.title}</h3>
+                  <p>{progression.suggestedNextLesson.code} · Pick up where your track left off.</p>
+                  <Link href="/dashboard/curriculum" className={styles.hubPrimaryLink}>Continue learning <ArrowUpRight size={16} aria-hidden="true" /></Link>
+                </>
+              )}
+            </article>
+
+            <article className={styles.hubPanel}>
+              <div className={styles.hubPanelTop}>
+                <span className={styles.hubEyebrow}>YOUR BUILD QUEUE</span>
+                <Link href="/dashboard/tasks" className={styles.hubTextLink}>All tasks <ArrowUpRight size={14} aria-hidden="true" /></Link>
+              </div>
+              {myActiveTasks.length ? (
+                <ul className={styles.hubTaskList}>
+                  {myActiveTasks.slice(0, 2).map((task) => (
+                    <li key={task.id}>
+                      <span className={styles.hubTaskMark}><CheckSquare size={15} aria-hidden="true" /></span>
+                      <span className={styles.hubTaskCopy}><strong>{task.title}</strong><small>{task.dueDate ? `Due ${task.dueDate}` : task.competitionName || "Team project"}</small></span>
+                      <span className={styles.hubPriority}>{task.priority}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className={styles.hubEmpty}><span className={styles.hubTaskMark}><CheckSquare size={15} aria-hidden="true" /></span><span><strong>Clear runway</strong><small>No active tasks assigned right now.</small></span></div>
+              )}
+            </article>
+          </div>
+
+          <div className={styles.hubDestinations}>
+            <div className={styles.hubSectionHeading}><h3>Go to</h3><span>The tools you use most</span></div>
+            <div className={styles.hubDestinationGrid}>
+              <Link href="/dashboard/tasks" className={styles.hubDestination}><span className={styles.hubDestinationIcon}><CheckSquare size={19} aria-hidden="true" /></span><span><strong>Tasks &amp; sprints</strong><small>{myActiveTasks.length ? `${myActiveTasks.length} active` : "Build progress"}</small></span><ArrowUpRight size={15} aria-hidden="true" /></Link>
+              <Link href="/dashboard/curriculum" className={styles.hubDestination}><span className={styles.hubDestinationIcon}><BookOpen size={19} aria-hidden="true" /></span><span><strong>Classes &amp; learning</strong><small>Lessons and resources</small></span><ArrowUpRight size={15} aria-hidden="true" /></Link>
+              <Link href="/dashboard/checkout" className={styles.hubDestination}><span className={styles.hubDestinationIcon}><Cpu size={19} aria-hidden="true" /></span><span><strong>Lab equipment</strong><small>{myCheckouts.length ? `${myCheckouts.length} item${myCheckouts.length === 1 ? "" : "s"} with you` : "Request or return gear"}</small></span><ArrowUpRight size={15} aria-hidden="true" /></Link>
+              <Link href="/dashboard/competitions" className={styles.hubDestination}><span className={styles.hubDestinationIcon}><Trophy size={19} aria-hidden="true" /></span><span><strong>Competitions</strong><small>Events and team rosters</small></span><ArrowUpRight size={15} aria-hidden="true" /></Link>
+            </div>
+            <div className={styles.hubMoreLinks}>
+              <Link href="/dashboard/attendance"><Calendar size={15} aria-hidden="true" /> Schedule</Link>
+              <Link href="/dashboard/finance"><DollarSign size={15} aria-hidden="true" /> Dues &amp; expenses</Link>
+              <span className={styles.hubLabStatus}><i className={labStatus === "Open" ? styles.hubStatusOpen : ""} /> Lab {labStatus.toLowerCase()}</span>
+            </div>
+          </div>
+        </section>
       )}
-
-      {/* Task & Sprint Notification Banner for Member */}
-      {unreadTaskNotifs.length > 0 && (
-        <div
-          style={{
-            background: "linear-gradient(135deg, rgba(132, 36, 58, 0.08), rgba(156, 111, 24, 0.1))",
-            border: "1px solid rgba(132, 36, 58, 0.25)",
-            borderRadius: "14px",
-            padding: "0.95rem 1.25rem",
-            marginBottom: "1.35rem",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: "0.85rem",
-            boxShadow: "0 4px 16px rgba(132, 36, 58, 0.06)",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "0.85rem" }}>
-            <div
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: 10,
-                background: "#84243a",
-                color: "#ffffff",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                flexShrink: 0,
-                boxShadow: "0 2px 8px rgba(132, 36, 58, 0.3)",
-              }}
-            >
-              <Bell size={18} />
-            </div>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: "0.94rem", color: "#27211d" }}>
-                {unreadTaskNotifs.length} Task {unreadTaskNotifs.length === 1 ? "Update" : "Updates"} Assigned to You
-              </div>
-              <div style={{ fontSize: "0.82rem", color: "#6f665e", marginTop: "2px" }}>
-                {unreadTaskNotifs[0]?.title}: {unreadTaskNotifs[0]?.message}
-              </div>
-            </div>
-          </div>
-          <Link
-            href="/dashboard/tasks"
-            className={styles.dockBtnPrimary}
-            style={{
-              padding: "0.5rem 1rem",
-              borderRadius: "8px",
-              fontWeight: 800,
-              fontSize: "0.82rem",
-              textDecoration: "none",
-            }}
-          >
-            Open Tasks &rarr;
-          </Link>
-        </div>
-      )}
-
-      {/* Quick Actions Floating Dock */}
-      <div className={styles.quickActionsDock}>
-        <div>
-          <div style={{ fontSize: "0.75rem", fontWeight: 800, color: "#9c6f18", textTransform: "uppercase", letterSpacing: "1px" }}>
-            Frequent actions
-          </div>
-          <div style={{ fontSize: "0.92rem", color: "#27211d", fontWeight: 600 }}>
-            Start a common workspace task
-          </div>
-        </div>
-        <div className={styles.dockButtons}>
-          <Link href="/dashboard/checkout" className={`${styles.dockBtn} ${styles.dockBtnPrimary}`}>
-            <Cpu size={16} />
-            <span>Request Lab Gear</span>
-          </Link>
-          <Link href="/dashboard/finance" className={styles.dockBtn}>
-            <DollarSign size={16} />
-            <span>Submit Expense / Dues</span>
-          </Link>
-          <Link href="/dashboard/tasks" className={styles.dockBtn}>
-            <Wrench size={16} />
-            <span>Log Build Progress</span>
-          </Link>
-          <Link href="/dashboard/curriculum" className={styles.dockBtn}>
-            <BookOpen size={16} />
-            <span>Open Learning Deck</span>
-          </Link>
-        </div>
-      </div>
-
-      {/* Personalized Daily Briefing (3 Pillars: My Tasks Due, Upcoming Classes, Hardware in My Custody) */}
-      <div className={styles.briefingGrid}>
-        {/* Pillar 1: My Tasks Due / Active Sprints */}
-        <div className={styles.panelCard}>
-          <div className={styles.panelHeader}>
-            <div className={styles.panelTitle}>
-              <CheckSquare size={18} color="#10B981" />
-              <span>My Active Tasks ({myActiveTasks.length})</span>
-            </div>
-            <Link href="/dashboard/tasks" style={{ fontSize: "0.78rem", color: "#9c6f18", fontWeight: 700 }}>
-              Sprint Board &rarr;
-            </Link>
-          </div>
-          <div className={styles.streamList}>
-            {myActiveTasks.length === 0 ? (
-              <div style={{ padding: "1.25rem", textAlign: "center", color: "#6f665e", fontSize: "0.86rem" }}>
-                No pending tasks assigned to you right now.
-              </div>
-            ) : (
-              myActiveTasks.slice(0, 3).map((t) => (
-                <div key={t.id} className={styles.streamItem}>
-                  <div>
-                    <div className={styles.streamBodyTitle}>{t.title}</div>
-                    <div className={styles.streamBodySub}>
-                      {t.competitionName ? `🏆 ${t.competitionName}` : "General Team Sprint"}
-                      {t.dueDate ? ` • Due ${t.dueDate}` : ""}
-                    </div>
-                  </div>
-                  <span
-                    className={styles.tagBadge}
-                    style={{
-                      background: "rgba(245, 184, 0, 0.15)",
-                      color: "#9c6f18",
-                      border: "1px solid rgba(245, 184, 0, 0.35)",
-                    }}
-                  >
-                    {t.priority}
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-
-        {/* Pillar 2: Upcoming Classes / Routines */}
-        <div className={styles.panelCard}>
-          <div className={styles.panelHeader}>
-            <div className={styles.panelTitle}>
-              <Calendar size={18} color="#9c6f18" />
-              <span>Upcoming Class Routine</span>
-            </div>
-            <Link href="/dashboard/attendance" style={{ fontSize: "0.78rem", color: "#9c6f18", fontWeight: 700 }}>
-              Full Schedule &rarr;
-            </Link>
-          </div>
-          <div className={styles.streamList}>
-            {progression.activeSession ? (
-              <div className={styles.streamItem} style={{ borderColor: "rgba(16, 185, 129, 0.45)" }}>
-                <div>
-                  <div className={styles.streamBodyTitle} style={{ color: "#10B981" }}>
-                    🔴 LIVE NOW: {progression.activeSession.title}
-                  </div>
-                  <div className={styles.streamBodySub}>
-                    {progression.activeSession.lessonCode} • {progression.activeSession.location}
-                  </div>
-                </div>
-                <Link
-                  href="/dashboard/attendance"
-                  className={styles.tagBadge}
-                  style={{ background: "#10B981", color: "#f7f5f1" }}
-                >
-                  Check In
-                </Link>
-              </div>
-            ) : progression.nextSession ? (
-              <div className={styles.streamItem}>
-                <div>
-                  <div className={styles.streamBodyTitle}>{progression.nextSession.title}</div>
-                  <div className={styles.streamBodySub}>
-                    📅 {progression.nextSession.date} at {progression.nextSession.time || "15:30"}
-                  </div>
-                </div>
-                <span
-                  className={styles.tagBadge}
-                  style={{ background: "rgba(245, 184, 0, 0.16)", color: "#9c6f18" }}
-                >
-                  {progression.nextSession.lessonCode}
-                </span>
-              </div>
-            ) : (
-              <div className={styles.streamItem}>
-                <div>
-                  <div className={styles.streamBodyTitle}>
-                    Next in Track: {progression.suggestedNextLesson.title}
-                  </div>
-                  <div className={styles.streamBodySub}>
-                    {progression.suggestedNextLesson.code} • Review pre-class material
-                  </div>
-                </div>
-                <Link
-                  href="/dashboard/curriculum"
-                  className={styles.tagBadge}
-                  style={{ background: "rgba(245, 184, 0, 0.16)", color: "#9c6f18" }}
-                >
-                  Study &rarr;
-                </Link>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Pillar 3: Hardware in My Custody */}
-        <div className={styles.panelCard}>
-          <div className={styles.panelHeader}>
-            <div className={styles.panelTitle}>
-              <Cpu size={18} color="#06B6D4" />
-              <span>Hardware in My Custody ({myCheckouts.length})</span>
-            </div>
-            <Link href="/dashboard/checkout" style={{ fontSize: "0.78rem", color: "#9c6f18", fontWeight: 700 }}>
-              Lab Desk &rarr;
-            </Link>
-          </div>
-          <div className={styles.streamList}>
-            {myCheckouts.length === 0 ? (
-              <div style={{ padding: "1.25rem", textAlign: "center", color: "#6f665e", fontSize: "0.86rem" }}>
-                You currently have 0 components checked out from the lab.
-              </div>
-            ) : (
-              myCheckouts.slice(0, 3).map((c) => (
-                <div key={c.id} className={styles.streamItem}>
-                  <div>
-                    <div className={styles.streamBodyTitle}>
-                      {c.quantity}x {c.partName}
-                    </div>
-                    <div className={styles.streamBodySub}>
-                      {c.expectedReturnDate
-                        ? `Return by: ${c.expectedReturnDate}`
-                        : `${c.daysCheckedOut || 0} day(s) in custody`}
-                    </div>
-                  </div>
-                  <span
-                    className={styles.tagBadge}
-                    style={{
-                      background: c.isOverdue
-                        ? "rgba(239, 68, 68, 0.2)"
-                        : "rgba(6, 182, 212, 0.18)",
-                      color: c.isOverdue ? "#EF4444" : "#06B6D4",
-                    }}
-                  >
-                    {c.isOverdue ? "OVERDUE" : "IN CUSTODY"}
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Preserved Dedication Scorecard */}
-      <div
-        className={`glass-panel ${styles.scoreCard}`}
-        style={{ borderColor: `${scoreColor}40` }}
-      >
-        <div className={styles.scoreMain}>
-          <div
-            style={{
-              color: "var(--text-secondary)",
-              fontSize: "0.82rem",
-              textTransform: "uppercase",
-              marginBottom: "0.4rem",
-              fontWeight: 800,
-              letterSpacing: "1px",
-            }}
-          >
-            Innovator Dedication Scorecard
-          </div>
-          <div className={styles.scoreVal} style={{ color: scoreColor }}>
-            {score} <span className={styles.scorePts}>XP</span>
-          </div>
-          <div className={styles.scoreGrade} style={{ color: scoreColor }}>
-            {scoreGrade}
-          </div>
-        </div>
-
-        <div className={styles.scoreDivider}>
-          <div className={styles.statItem}>
-            <div className={styles.statNum}>{attendanceCount}</div>
-            <div className={styles.statLabel}>Classes Attended</div>
-          </div>
-          <div className={styles.statItem}>
-            <div className={styles.statNum}>{myCompletedTasksCount}</div>
-            <div className={styles.statLabel}>Tasks Completed</div>
-          </div>
-          <div className={styles.statItem}>
-            <div
-              className={styles.statNum}
-              style={{ color: labStatus === "Open" ? "#10B981" : "#EF4444" }}
-            >
-              {labStatus}
-            </div>
-            <div className={styles.statLabel}>Physical Lab Status</div>
-          </div>
-          <div className={styles.statItem}>
-            <div
-              className={styles.statNum}
-              style={{ color: myPendingPayments > 0 ? "#9c6f18" : "#10B981" }}
-            >
-              {myPendingPayments > 0 ? `${myPendingPayments} Pending` : "Clear"}
-            </div>
-            <div className={styles.statLabel}>Dues Status</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Quick Launchpad Tiles */}
-      <div className={styles.quickSectionTitle}>
-        <Zap size={18} style={{ color: "var(--accent-primary)" }} />
-          <span>Explore the workspace</span>
-      </div>
-      <div className={styles.quickGrid}>
-        <Link
-          href="/dashboard/curriculum"
-          className={styles.quickCard}
-          style={{
-            border: "1px solid rgba(245, 184, 0, 0.35)",
-            background:
-              "linear-gradient(135deg, rgba(245, 184, 0, 0.1), rgba(17, 24, 39, 0.95))",
-          }}
-        >
-          <div
-            className={styles.quickIconBox}
-            style={{ background: "rgba(245, 184, 0, 0.2)", color: "#9c6f18" }}
-          >
-            <Zap size={22} />
-          </div>
-          <div className={styles.quickInfo}>
-            <h4 style={{ color: "#9c6f18" }}>Learning Deck &amp; LMS</h4>
-            <p>36 Classes • 4 Tracks</p>
-          </div>
-        </Link>
-
-        <Link href="/dashboard/checkout" className={styles.quickCard}>
-          <div className={styles.quickIconBox}>
-            <Package size={22} />
-          </div>
-          <div className={styles.quickInfo}>
-            <h4>Lab Requisition Desk</h4>
-            <p>{inventory.length} components tracked</p>
-          </div>
-        </Link>
-
-        <Link href="/dashboard/competitions" className={styles.quickCard}>
-          <div
-            className={styles.quickIconBox}
-            style={{ background: "rgba(6, 182, 212, 0.15)", color: "#06B6D4" }}
-          >
-            <Trophy size={22} />
-          </div>
-          <div className={styles.quickInfo}>
-            <h4>Competition Arena</h4>
-            <p>Rosters, Vault &amp; Events</p>
-          </div>
-        </Link>
-
-        <Link href="/dashboard/tasks" className={styles.quickCard}>
-          <div
-            className={styles.quickIconBox}
-            style={{ background: "rgba(16, 185, 129, 0.15)", color: "#10B981" }}
-          >
-            <CheckSquare size={22} />
-          </div>
-          <div className={styles.quickInfo}>
-            <h4>Sprint &amp; Task Board</h4>
-            <p>{myActiveTasks.length} active for you</p>
-          </div>
-        </Link>
-
-        <Link href="/dashboard/attendance" className={styles.quickCard}>
-          <div
-            className={styles.quickIconBox}
-            style={{ background: "rgba(168, 85, 247, 0.15)", color: "#A855F7" }}
-          >
-            <Calendar size={22} />
-          </div>
-          <div className={styles.quickInfo}>
-            <h4>Schedule &amp; Routine</h4>
-            <p>Check-in &amp; class history</p>
-          </div>
-        </Link>
-      </div>
     </div>
   );
 }

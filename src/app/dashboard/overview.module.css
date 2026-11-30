@@ -384,6 +384,163 @@
   color: var(--text-secondary);
 }
 
+/* Member home */
+.memberHub {
+  display: grid;
+  gap: 1.15rem;
+}
+
+.hubOverview {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) auto;
+  align-items: center;
+  gap: 1.5rem;
+  padding: clamp(1.35rem, 3vw, 2.15rem);
+  border: 1px solid #eadfd1;
+  border-radius: 22px;
+  background:
+    radial-gradient(ellipse at 90% 0%, rgba(231, 190, 104, 0.2), transparent 34%),
+    linear-gradient(120deg, #fffdfa 0%, #f7f0e6 100%);
+  box-shadow: 0 14px 34px rgba(61, 39, 30, 0.055);
+}
+
+.hubOverviewCopy { position: relative; z-index: 1; }
+.hubEyebrow {
+  display: inline-block;
+  color: #815a1c;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.hubOverview h2 {
+  margin: 0.55rem 0 0.45rem;
+  color: #28201e;
+  font-size: clamp(1.45rem, 3vw, 2rem);
+  line-height: 1.12;
+  letter-spacing: -0.045em;
+}
+
+.hubOverviewCopy p { margin: 0; color: #71655e; font-size: 0.92rem; }
+.hubScore {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: end;
+  gap: 0.25rem;
+  min-width: 140px;
+  padding-left: 1.5rem;
+  border-left: 1px solid #e5d7c6;
+}
+.hubScoreValue { color: #70263a; font-size: 2.5rem; font-weight: 800; letter-spacing: -0.06em; line-height: 1; }
+.hubScoreLabel { color: #71655e; font-size: 0.76rem; text-align: right; }
+.hubStats {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  margin-top: 0.35rem;
+  padding-top: 1.05rem;
+  border-top: 1px solid #e8ddcf;
+}
+.hubStats > div { display: grid; gap: 0.18rem; padding: 0 1.1rem; border-left: 1px solid #e8ddcf; }
+.hubStats > div:first-child { padding-left: 0; border-left: 0; }
+.hubStats strong { color: #342723; font-size: 1.05rem; font-weight: 750; }
+.hubStats span { color: #786d66; font-size: 0.75rem; }
+
+.hubFocusGrid { display: grid; grid-template-columns: 1.02fr 0.98fr; gap: 1rem; }
+.hubPanel {
+  min-width: 0;
+  padding: 1.25rem 1.35rem;
+  border: 1px solid #e9e1d8;
+  border-radius: 17px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(61, 39, 30, 0.035);
+}
+.hubClassPanel { background: linear-gradient(145deg, #fff 0%, #fbf7f0 100%); }
+.hubPanelTop { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; }
+.hubPanel h3 { margin: 1.1rem 0 0.35rem; color: #302624; font-size: 1.14rem; letter-spacing: -0.02em; }
+.hubPanel p { min-height: 1.25rem; margin: 0; color: #756a64; font-size: 0.83rem; }
+.hubPrimaryLink, .hubTextLink { display: inline-flex; align-items: center; gap: 0.35rem; text-decoration: none; font-size: 0.8rem; font-weight: 750; }
+.hubPrimaryLink { margin-top: 1.15rem; color: #72273c; }
+.hubTextLink { color: #7b5b28; white-space: nowrap; }
+.hubPrimaryLink:hover, .hubTextLink:hover { text-decoration: underline; text-underline-offset: 3px; }
+.hubLive { display: inline-flex; align-items: center; gap: 0.38rem; color: #34704e; font-size: 0.72rem; font-weight: 750; }
+.hubLive i, .hubLabStatus i { width: 7px; height: 7px; border-radius: 50%; background: #3d8b5b; }
+.hubTaskList { display: grid; gap: 0; margin: 0.7rem 0 0; padding: 0; list-style: none; }
+.hubTaskList li { display: flex; align-items: center; gap: 0.65rem; min-width: 0; padding: 0.75rem 0; border-top: 1px solid #f0ebe5; }
+.hubTaskList li:first-child { border-top: 0; }
+.hubTaskMark, .hubNoticeIcon, .hubDestinationIcon { display: grid; place-items: center; flex: 0 0 auto; color: #7c3346; background: #f7edf0; }
+.hubTaskMark { width: 30px; height: 30px; border-radius: 9px; }
+.hubTaskCopy { display: grid; gap: 0.18rem; min-width: 0; flex: 1; }
+.hubTaskCopy strong, .hubEmpty strong { overflow: hidden; color: #342a27; font-size: 0.83rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.hubTaskCopy small, .hubEmpty small { color: #80746d; font-size: 0.72rem; }
+.hubPriority { padding: 0.25rem 0.5rem; border-radius: 999px; color: #76561f; background: #f8f1df; font-size: 0.64rem; font-weight: 750; text-transform: capitalize; }
+.hubEmpty { display: flex; align-items: center; gap: 0.65rem; min-height: 86px; margin-top: 0.7rem; padding-top: 0.7rem; border-top: 1px solid #f0ebe5; }
+.hubEmpty > span:last-child { display: grid; gap: 0.18rem; }
+
+.hubDestinations { padding-top: 0.35rem; }
+.hubSectionHeading { display: flex; align-items: baseline; gap: 0.65rem; margin-bottom: 0.75rem; }
+.hubSectionHeading h3 { margin: 0; color: #342a27; font-size: 1rem; }
+.hubSectionHeading span { color: #81766e; font-size: 0.75rem; }
+.hubDestinationGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.7rem; }
+.hubDestination { display: flex; align-items: center; gap: 0.65rem; min-width: 0; padding: 0.85rem; border: 1px solid #e9e1d8; border-radius: 13px; color: inherit; background: #fff; text-decoration: none; transition: border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease; }
+.hubDestination:hover { transform: translateY(-2px); border-color: #cdbb9f; box-shadow: 0 8px 18px rgba(61, 39, 30, 0.06); }
+.hubDestination:focus-visible, .hubMoreLinks a:focus-visible, .hubPrimaryLink:focus-visible, .hubTextLink:focus-visible, .hubAlert a:focus-visible, .hubNotice:focus-visible { outline: 3px solid #ad7b2b; outline-offset: 3px; }
+.hubDestinationIcon { width: 36px; height: 36px; border-radius: 10px; }
+.hubDestination > span:nth-child(2) { display: grid; gap: 0.2rem; min-width: 0; flex: 1; }
+.hubDestination strong { overflow: hidden; color: #342a27; font-size: 0.76rem; text-overflow: ellipsis; white-space: nowrap; }
+.hubDestination small { overflow: hidden; color: #81766e; font-size: 0.67rem; text-overflow: ellipsis; white-space: nowrap; }
+.hubDestination > svg { flex: 0 0 auto; color: #92857a; }
+.hubMoreLinks { display: flex; align-items: center; gap: 1.2rem; flex-wrap: wrap; margin-top: 0.7rem; padding: 0.25rem 0.1rem; }
+.hubMoreLinks a { display: inline-flex; align-items: center; gap: 0.35rem; color: #6f5a43; font-size: 0.74rem; font-weight: 650; text-decoration: none; }
+.hubMoreLinks a:hover { color: #70263a; text-decoration: underline; text-underline-offset: 3px; }
+.hubLabStatus { display: inline-flex; align-items: center; gap: 0.4rem; color: #786d66; font-size: 0.72rem; }
+.hubLabStatus i { background: #a9a099; }
+.hubLabStatus i.hubStatusOpen { background: #3d8b5b; }
+.hubAlert, .hubNotice { display: flex; align-items: center; gap: 0.75rem; padding: 0.8rem 1rem; border-radius: 13px; }
+.hubAlert { border: 1px solid #e9c6bc; color: #8b3c31; background: #fff5f2; }
+.hubAlert p { flex: 1; margin: 0; color: #68433d; font-size: 0.79rem; line-height: 1.45; }
+.hubAlert p strong { color: #81392f; }
+.hubAlert a { display: inline-flex; align-items: center; gap: 0.25rem; flex: 0 0 auto; color: #803d33; font-size: 0.75rem; font-weight: 750; text-decoration: none; }
+.hubNotice { border: 1px solid #eadcc6; color: #6f522b; background: #fffaf1; text-decoration: none; }
+.hubNoticeIcon { width: 32px; height: 32px; border-radius: 9px; }
+.hubNotice > span:nth-child(2) { display: grid; gap: 0.16rem; flex: 1; min-width: 0; }
+.hubNotice strong { color: #493b2b; font-size: 0.78rem; }
+.hubNotice small { overflow: hidden; color: #80746d; font-size: 0.72rem; text-overflow: ellipsis; white-space: nowrap; }
+.hubNotice > svg { flex: 0 0 auto; }
+
+@media (max-width: 950px) {
+  .hubDestinationGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 700px) {
+  .hubFocusGrid { grid-template-columns: 1fr; }
+  .hubOverview { grid-template-columns: 1fr auto; gap: 1rem; }
+  .hubStats { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 0.9rem; }
+  .hubStats > div:nth-child(3) { padding-left: 0; border-left: 0; }
+  .hubAlert { align-items: flex-start; flex-wrap: wrap; }
+  .hubAlert p { flex-basis: calc(100% - 2rem); }
+  .hubAlert a { margin-left: 2rem; }
+}
+
+@media (max-width: 480px) {
+  .hubOverview { grid-template-columns: 1fr; }
+  .hubScore { justify-items: start; min-width: 0; padding: 0; border: 0; }
+  .hubScoreLabel { text-align: left; }
+  .hubDestinationGrid { grid-template-columns: 1fr; }
+  .hubMoreLinks { gap: 0.85rem; }
+  .hubSectionHeading { align-items: flex-start; flex-direction: column; gap: 0.2rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hubDestination { transition: none; }
+  .hubDestination:hover { transform: none; }
+}
+
 @media (max-width: 1023px) {
   .commandSplit {
     grid-template-columns: 1fr;
