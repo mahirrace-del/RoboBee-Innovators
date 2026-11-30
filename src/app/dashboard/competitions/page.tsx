@@ -34,7 +34,9 @@ export default function CompetitionsPage() {
   const [activeTab, setActiveTab] = useState<"tournaments" | "subteams" | "vault">("tournaments");
   const [competitions, setCompetitions] = useState<any[]>([]);
   const [myApplications, setMyApplications] = useState<any[]>([]);
+  const [competitionApplications, setCompetitionApplications] = useState<any[]>([]);
   const [selectedSegments, setSelectedSegments] = useState<{ [compId: string]: string }>({});
+  const [applyingSegmentId, setApplyingSegmentId] = useState<string | null>(null);
 
   // Payment form state
   const [activePaymentCompId, setActivePaymentCompId] = useState<string | null>(null);
@@ -45,6 +47,7 @@ export default function CompetitionsPage() {
   // Sub-Team Roster & Build Logs state
   const [subteamRoster, setSubteamRoster] = useState<any[]>([]);
   const [selectedSubteamCompId, setSelectedSubteamCompId] = useState("");
+  const [selectedSubteamSegmentId, setSelectedSubteamSegmentId] = useState("");
   const [selectedSubteamRole, setSelectedSubteamRole] = useState<SubTeamRoleType>("Firmware Engineer");
   const [subteamName, setSubteamName] = useState("");
   const [buildLogNote, setBuildLogNote] = useState("");
@@ -57,8 +60,15 @@ export default function CompetitionsPage() {
   const [vaultUrl, setVaultUrl] = useState("");
   const [vaultVersion, setVaultVersion] = useState("v1.0");
   const [vaultCompId, setVaultCompId] = useState("");
+  const [vaultSegmentId, setVaultSegmentId] = useState("");
   const [vaultNotes, setVaultNotes] = useState("");
   const [submittingVault, setSubmittingVault] = useState(false);
+
+  const getApplicationSegmentId = (application: any) => {
+    if (application.segmentId) return application.segmentId;
+    const competition = competitions.find((item) => item.id === application.competitionId);
+    return competition?.segments?.[0]?.id || "default";
+  };
 
   useEffect(() => {
     if (!user) return;
@@ -72,10 +82,9 @@ export default function CompetitionsPage() {
 
     const appQ = query(collection(db, "competition_participants"));
     const unsubApp = onSnapshot(appQ, (snap) => {
-      const data = snap.docs
-        .map(doc => ({ id: doc.id, ...doc.data() } as any))
-        .filter(p => p.userId === user.uid);
-      setMyApplications(data);
+      const data = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as any));
+      setCompetitionApplications(data);
+      setMyApplications(data.filter(p => p.userId === user.uid));
     });
 
     const unsubSubteams = onSnapshot(collection(db, "competition_subteams"), (snap) => {
@@ -106,7 +115,24 @@ export default function CompetitionsPage() {
     const selectedSegId = selectedSegments[comp.id] || segments[0]?.id;
     const selectedSeg = segments.find(s => s.id === selectedSegId) || segments[0];
 
+    if (!selectedSeg) return;
+    const existingApplication = myApplications.find((application) =>
+      application.competitionId === comp.id && getApplicationSegmentId(application) === selectedSeg.id && application.status !== "rejected"
+    );
+    if (existingApplication) {
+      alert(`You already have an application for ${selectedSeg.name}.`);
+      return;
+    }
+    const activeApplications = competitionApplications.filter((application) =>
+      application.competitionId === comp.id && getApplicationSegmentId(application) === selectedSeg.id && application.status !== "rejected"
+    );
+    if (activeApplications.length >= (Number(selectedSeg.maxParticipants) || 30)) {
+      alert(`${selectedSeg.name} is full. Please choose another segment.`);
+      return;
+    }
+
     try {
+      setApplyingSegmentId(`${comp.id}:${selectedSeg.id}`);
       await addDoc(collection(db, "competition_participants"), {
         userId: user.uid,
         competitionId: comp.id,
@@ -122,6 +148,8 @@ export default function CompetitionsPage() {
     } catch (error) {
       console.error("Error applying:", error);
       alert("Failed to apply. Please try again.");
+    } finally {
+      setApplyingSegmentId(null);
     }
   };
 
@@ -154,6 +182,8 @@ export default function CompetitionsPage() {
       await addDoc(collection(db, "competition_subteams"), {
         competitionId: selectedSubteamCompId,
         competitionName: compObj ? compObj.name : "Competition Squad",
+        segmentId: selectedSubteamSegmentId || null,
+        segmentName: compObj?.segments?.find((segment: Segment) => segment.id === selectedSubteamSegmentId)?.name || null,
         subteamName: subteamName.trim(),
         userId: user.uid,
         userName: userData?.name || user.displayName || user.email || "Member",
@@ -182,6 +212,8 @@ export default function CompetitionsPage() {
       await addDoc(collection(db, "project_vault"), {
         competitionId: vaultCompId || "general",
         competitionName: compObj ? compObj.name : "General Robotics R&D",
+        segmentId: vaultSegmentId || null,
+        segmentName: compObj?.segments?.find((segment: Segment) => segment.id === vaultSegmentId)?.name || null,
         title: vaultTitle.trim(),
         assetType: vaultType,
         url: vaultUrl.trim(),
@@ -281,13 +313,17 @@ export default function CompetitionsPage() {
       {activeTab === "tournaments" && (
         <div className={styles.grid}>
           {competitions.map(comp => {
-            const myApp = myApplications.find(a => a.competitionId === comp.id);
             const segments: Segment[] = Array.isArray(comp.segments) && comp.segments.length > 0 
               ? comp.segments 
               : [{ id: "default", name: comp.name || "General Contest", fee: comp.fee || 0, maxParticipants: comp.maxParticipants || 30 }];
 
             const currentChosenSegmentId = selectedSegments[comp.id] || segments[0]?.id;
             const chosenSegment = segments.find(s => s.id === currentChosenSegmentId) || segments[0];
+            const myApp = myApplications.find(a => a.competitionId === comp.id && getApplicationSegmentId(a) === chosenSegment?.id && a.status !== "rejected");
+            const segmentApplicationCount = competitionApplications.filter((application) =>
+              application.competitionId === comp.id && getApplicationSegmentId(application) === chosenSegment?.id && application.status !== "rejected"
+            ).length;
+            const segmentFull = Boolean(chosenSegment && segmentApplicationCount >= (Number(chosenSegment.maxParticipants) || 30));
 
             return (
               <div key={comp.id} className={styles.compCard}>
@@ -311,8 +347,8 @@ export default function CompetitionsPage() {
                   )}
                 </div>
 
-                {/* SEGMENT SELECTION (IF NOT YET APPLIED) */}
-                {!myApp && (
+                {/* Segment selection stays available so members can register for multiple categories. */}
+                <div>
                   <div className={styles.segmentsSelectionSection}>
                     <div className={styles.segmentsSelectionTitle}>
                       Select Your Competition Category:
@@ -340,7 +376,7 @@ export default function CompetitionsPage() {
                                 <span className={styles.segmentCardFee}>{seg.fee} BDT</span>
                               </div>
                               <div className={styles.segmentCardDesc}>
-                                Capacity: {seg.maxParticipants} slots {seg.description ? `• ${seg.description}` : ""}
+                                {competitionApplications.filter((application) => application.competitionId === comp.id && getApplicationSegmentId(application) === seg.id && application.status !== "rejected").length}/{seg.maxParticipants} places · {seg.description || "Open to team projects and member applications."}
                               </div>
                             </div>
                           </label>
@@ -348,15 +384,15 @@ export default function CompetitionsPage() {
                       })}
                     </div>
                   </div>
-                )}
+                </div>
 
                 {/* ACTION / APPLICATION STATUS AREA */}
                 <div className={styles.actionArea}>
                   {!myApp ? (
                     comp.status === "Upcoming" || comp.status === "Ongoing" ? (
-                      <button onClick={() => handleApply(comp)} className={styles.applyBtn}>
+                      <button onClick={() => handleApply(comp)} className={styles.applyBtn} disabled={segmentFull || applyingSegmentId === `${comp.id}:${chosenSegment?.id}`}>
                         <Trophy size={16} />
-                        Apply for {chosenSegment?.name || "Competition"} ({chosenSegment?.fee || 0} BDT)
+                        {applyingSegmentId === `${comp.id}:${chosenSegment?.id}` ? "Submitting…" : segmentFull ? `${chosenSegment?.name} is full` : `Apply for ${chosenSegment?.name || "Competition"} (${chosenSegment?.fee || 0} BDT)`}
                       </button>
                     ) : (
                       <div style={{ color: 'var(--text-secondary)', fontStyle: 'italic', textAlign: 'center' }}>
@@ -479,7 +515,10 @@ export default function CompetitionsPage() {
                 <select
                   required
                   value={selectedSubteamCompId}
-                  onChange={(e) => setSelectedSubteamCompId(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedSubteamCompId(e.target.value);
+                    setSelectedSubteamSegmentId("");
+                  }}
                   className={styles.input}
                 >
                   <option value="">Select Competition...</option>
@@ -488,6 +527,17 @@ export default function CompetitionsPage() {
                   ))}
                 </select>
               </div>
+              {selectedSubteamCompId && (
+                <div>
+                  <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Competition Segment</label>
+                  <select value={selectedSubteamSegmentId} onChange={(e) => setSelectedSubteamSegmentId(e.target.value)} className={styles.input}>
+                    <option value="">General competition team</option>
+                    {(competitions.find((c) => c.id === selectedSubteamCompId)?.segments || []).map((segment: Segment) => (
+                      <option key={segment.id} value={segment.id}>{segment.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Sub-Team / Squad Name</label>
                 <input
@@ -559,7 +609,7 @@ export default function CompetitionsPage() {
                       </span>
                     </div>
                     <div style={{ fontSize: "0.78rem", color: "#6f665e", marginTop: "0.3rem" }}>
-                      Engineer: <strong style={{ color: "#E2E8F0" }}>{member.userName}</strong> • {member.competitionName}
+                      Engineer: <strong style={{ color: "#342a27" }}>{member.userName}</strong> · {member.competitionName}{member.segmentName ? ` · ${member.segmentName}` : ""}
                     </div>
                     {member.buildLog && (
                       <div style={{ fontSize: "0.78rem", color: "#10B981", marginTop: "0.35rem", fontFamily: "var(--font-mono)" }}>
@@ -636,7 +686,7 @@ export default function CompetitionsPage() {
                 <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Linked Competition (Optional)</label>
                 <select
                   value={vaultCompId}
-                  onChange={(e) => setVaultCompId(e.target.value)}
+                  onChange={(e) => { setVaultCompId(e.target.value); setVaultSegmentId(""); }}
                   className={styles.input}
                 >
                   <option value="">General Lab R&amp;D</option>
@@ -645,6 +695,17 @@ export default function CompetitionsPage() {
                   ))}
                 </select>
               </div>
+              {vaultCompId && (competitions.find((competition) => competition.id === vaultCompId)?.segments?.length ?? 0) > 0 && (
+                <div>
+                  <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Competition Segment (Optional)</label>
+                  <select value={vaultSegmentId} onChange={e => setVaultSegmentId(e.target.value)} className={styles.input}>
+                    <option value="">Shared across all segments</option>
+                    {competitions.find((competition) => competition.id === vaultCompId)?.segments?.map((segment: Segment) => (
+                      <option key={segment.id} value={segment.id}>{segment.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Release Notes / Pinout Summary</label>
                 <input
@@ -699,14 +760,14 @@ export default function CompetitionsPage() {
                           fontFamily: "var(--font-mono)",
                           padding: "0.1rem 0.45rem",
                           borderRadius: "6px",
-                          background: "rgba(255,255,255,0.07)",
-                          color: "#E2E8F0",
+                          background: "#f1ece5",
+                          color: "#62544c",
                         }}>
                           {asset.version || "v1.0"}
                         </span>
                       </div>
                       <div style={{ fontSize: "0.76rem", color: "#6f665e", marginTop: "0.3rem" }}>
-                        {asset.competitionName} • Uploaded by {asset.uploadedByName}
+                        {asset.competitionName}{asset.segmentName ? ` · ${asset.segmentName}` : ""} • Uploaded by {asset.uploadedByName}
                       </div>
                       {asset.notes && (
                         <div style={{ fontSize: "0.76rem", color: "#64748B", marginTop: "0.2rem" }}>

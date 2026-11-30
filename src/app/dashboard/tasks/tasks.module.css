@@ -4,6 +4,19 @@
   width: 100%;
 }
 
+.container { color: #302624; }
+.formCard, .kanbanColumn, .modalCard { border: 1px solid #e8dfd5; border-radius: 15px; box-shadow: 0 7px 20px rgba(61,39,30,.035); }
+.viewToggleGroup { border-color: #e6ddd4; border-radius: 11px; }
+.viewToggleBtnActive { background: #70263a; border-color: #70263a; box-shadow: none; }
+.createTaskButton, .submitBtn { background: #70263a; border-color: #70263a; }
+.kanbanBoard { gap: .85rem; }
+.kanbanColumn { background: #fff; padding: 1rem; }
+.taskCard { border-color: #e9e1d8; background: #fbf8f3; border-radius: 12px; }
+.taskTitle { overflow-wrap: anywhere; }
+.input { background: #fff; border-color: #ddd2c6; }
+.input:focus { outline: 3px solid rgba(173,123,43,.35); outline-offset: 1px; border-color: #ad7b2b; }
+.stageBtn:focus-visible, .iconActionBtn:focus-visible, .createTaskButton:focus-visible { outline: 3px solid #ad7b2b; outline-offset: 2px; }
+
 .header {
   display: flex;
   justify-content: space-between;
@@ -407,6 +420,7 @@
   overflow-x: auto;
   padding-bottom: 1rem;
 }
+.taskDesc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 
 .kanbanColumn {
   background: #ffffff;
@@ -737,3 +751,13 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Board refresh: compact task content and calm, consistent controls. */
+.container { color: #302624; }
+.kanbanColumn { background: #fff; border: 1px solid #e8dfd5; border-radius: 16px; }
+.taskCard { background: #fbf8f3; border-color: #e8dfd5; border-radius: 12px; }
+.taskTitle { overflow-wrap: anywhere; }
+.taskDesc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.viewToggleBtn, .createTaskButton { border-radius: 10px; }
+.viewToggleBtnActive, .createTaskButton { background: #70263a; border-color: #70263a; }
+.viewToggleBtn:focus-visible, .createTaskButton:focus-visible, .taskCard:focus-visible { outline: 3px solid #ad7b2b; outline-offset: 2px; }

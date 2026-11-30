@@ -147,6 +147,8 @@ export interface ProjectVaultAsset {
   fileFormat?: string;
   competitionId?: string;
   competitionName?: string;
+  segmentId?: string;
+  segmentName?: string;
   uploadedBy?: string;
   uploadedByUid?: string;
   uploadedByName?: string;

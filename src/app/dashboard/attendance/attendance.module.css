@@ -8,6 +8,18 @@
   color: var(--text-primary);
 }
 
+.container { color: #302624; gap: 1.25rem; }
+.statCard, .spotlightCard, .historyCard { background: #fff; border-color: #e8dfd5; border-radius: 15px; box-shadow: 0 7px 20px rgba(61,39,30,.035); }
+.spotlightActive { background: linear-gradient(145deg,#fff,#fbf7f0); border-color: #c79a42; }
+.lessonTag, .badgeUpcoming { background: #fbf4e3; color: #76561f; border-color: #ead8ae; }
+.actionBtn { border-color: #e1d7cd; border-radius: 9px; }
+.actionBtnPrimary { background: #70263a; border-color: #70263a; color: #fff; }
+.historyCard:hover { border-color: #d3c0a5; }
+.historyCardAttended { border-left-color: #477455; }
+.historyCardMissed { border-left-color: #a94a3c; }
+.livePulseDot { animation: none; }
+.checkInBtn:focus-visible, .actionBtn:focus-visible { outline: 3px solid #ad7b2b; outline-offset: 2px; }
+
 .header {
   margin-bottom: 0.5rem;
 }
@@ -273,3 +285,16 @@
     justify-content: center;
   }
 }
+
+/* Schedule refresh: keep upcoming and attendance states visually aligned. */
+.container { color: #302624; gap: 1.25rem; }
+.statCard, .spotlightCard, .historyCard { background: #fff; border-color: #e8dfd5; border-radius: 15px; box-shadow: 0 7px 20px rgba(61,39,30,.035); }
+.spotlightActive { background: linear-gradient(145deg,#fff,#fbf7f0); border-color: #c79a42; }
+.lessonTag, .badgeUpcoming { background: #fbf4e3; color: #76561f; border-color: #ead8ae; }
+.actionBtn { border-color: #e1d7cd; border-radius: 9px; }
+.actionBtnPrimary { background: #70263a; border-color: #70263a; color: #fff; }
+.historyCard:hover { border-color: #d3c0a5; }
+.historyCardAttended { border-left-color: #477455; }
+.historyCardMissed { border-left-color: #a94a3c; }
+.livePulseDot { animation: none; }
+.checkInBtn:focus-visible, .actionBtn:focus-visible { outline: 3px solid #ad7b2b; outline-offset: 2px; }

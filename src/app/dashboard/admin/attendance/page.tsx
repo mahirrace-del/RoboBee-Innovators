@@ -117,7 +117,16 @@ export default function AdminAttendancePage() {
   }, [canAccess, sessions, members]);
 
   // Compute Schedule Progression & Metrics
-  const progression = useMemo(() => calculateScheduleProgression(sessions), [sessions]);
+  const progression = useMemo(() => {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const currentSessions = sessions.filter((session) => {
+      if (session.status !== "upcoming") return true;
+      const sessionDay = session.date.slice(0, 10);
+      return !/^\d{4}-\d{2}-\d{2}$/.test(sessionDay) || sessionDay >= today;
+    });
+    return calculateScheduleProgression(currentSessions);
+  }, [sessions]);
 
   // When progression updates, if selectedLessonId has not been chosen, default to suggestedNextLesson
   useEffect(() => {

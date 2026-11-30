@@ -66,7 +66,15 @@ export default function AttendancePage() {
   }, []);
 
   // Compute Progression (Active, Next, Completed)
-  const progression = useMemo(() => calculateScheduleProgression(sessions), [sessions]);
+  const progression = useMemo(() => {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    return calculateScheduleProgression(sessions.filter((session) => {
+      if (session.status !== "upcoming") return true;
+      const sessionDay = session.date.slice(0, 10);
+      return !/^\d{4}-\d{2}-\d{2}$/.test(sessionDay) || sessionDay >= today;
+    }));
+  }, [sessions]);
 
   // Compute Current User's Attendance History & Stats
   const userStats = useMemo(() => {

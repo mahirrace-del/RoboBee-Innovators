@@ -30,7 +30,8 @@ import {
   XCircle, 
   Eye, 
   Check, 
-  ExternalLink 
+  ExternalLink,
+  Pencil
 } from "lucide-react";
 
 interface Segment {
@@ -53,6 +54,7 @@ export default function AdminCompetitionsPage() {
   
   const [isCreating, setIsCreating] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [editingCompId, setEditingCompId] = useState<string | null>(null);
   const [newComp, setNewComp] = useState({
     name: "",
     date: "",
@@ -165,7 +167,7 @@ export default function AdminCompetitionsPage() {
       const totalCapacity = newComp.segments.reduce((sum, s) => sum + (Number(s.maxParticipants) || 0), 0);
       const minFee = Math.min(...newComp.segments.map(s => Number(s.fee) || 0));
 
-      await addDoc(collection(db, "competitions"), {
+      const competitionData = {
         name: newComp.name.trim(),
         date: newComp.date,
         location: newComp.location.trim(),
@@ -181,11 +183,14 @@ export default function AdminCompetitionsPage() {
         // Legacy fallbacks for older queries:
         fee: minFee,
         maxParticipants: totalCapacity,
-        status: "Upcoming",
-        createdAt: serverTimestamp(),
-      });
+        ...(editingCompId ? {} : { status: "Upcoming", createdAt: serverTimestamp() }),
+        updatedAt: serverTimestamp(),
+      };
+      if (editingCompId) await updateDoc(doc(db, "competitions", editingCompId), competitionData);
+      else await addDoc(collection(db, "competitions"), competitionData);
 
-      alert("Competition successfully launched with multi-category segments!");
+      alert(editingCompId ? "Competition details updated." : "Competition successfully launched with multi-category segments!");
+      setEditingCompId(null);
       setNewComp({
         name: "",
         date: "",
@@ -205,6 +210,23 @@ export default function AdminCompetitionsPage() {
     } finally {
       setIsCreating(false);
     }
+  };
+
+  const handleEditCompetition = (comp: any) => {
+    const segments: Segment[] = Array.isArray(comp.segments) && comp.segments.length
+      ? comp.segments
+      : [{ id: "default", name: comp.name || "General", fee: Number(comp.fee) || 0, maxParticipants: Number(comp.maxParticipants) || 30, description: comp.description || "" }];
+    setNewComp({
+      name: comp.name || "",
+      date: comp.date || "",
+      location: comp.location || "",
+      description: comp.description || "",
+      visibility: comp.visibility === "members_only" ? "members_only" : "public_and_members",
+      segments,
+    });
+    setEditingCompId(comp.id);
+    setIsCreateOpen(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const updateCompetitionStatus = async (compId: string, status: string) => {
@@ -317,7 +339,10 @@ export default function AdminCompetitionsPage() {
         <button
           type="button"
           className={styles.createButton}
-          onClick={() => setIsCreateOpen((open) => !open)}
+          onClick={() => {
+            if (isCreateOpen) setEditingCompId(null);
+            setIsCreateOpen((open) => !open);
+          }}
           aria-expanded={isCreateOpen}
           aria-controls="competition-creation-form"
         >
@@ -331,7 +356,7 @@ export default function AdminCompetitionsPage() {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' }}>
           <h2 style={{ fontSize: '1.25rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <Plus size={20} color="var(--accent-primary)" />
-            Launch New Multi-Segment Competition
+            {editingCompId ? "Edit competition" : "Launch competition"}
           </h2>
         </div>
 
@@ -520,7 +545,7 @@ export default function AdminCompetitionsPage() {
           <div style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end' }}>
             <button type="submit" disabled={isCreating} className={styles.submitBtn}>
               <Trophy size={18} />
-              {isCreating ? "Launching Competition..." : "Launch Competition Now"}
+              {isCreating ? (editingCompId ? "Saving changes..." : "Launching competition...") : (editingCompId ? "Save competition changes" : "Launch competition")}
             </button>
           </div>
         </form>
@@ -609,6 +634,9 @@ export default function AdminCompetitionsPage() {
 
                   {/* Actions & Status Controls */}
                   <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button type="button" onClick={() => handleEditCompetition(comp)} className={styles.actionBtn} aria-label={`Edit ${comp.name}`}>
+                      <Pencil size={14} /> Edit details
+                    </button>
                     <select 
                       value={comp.visibility || "public_and_members"} 
                       onChange={(e) => updateCompetitionVisibility(comp.id, e.target.value as any)}
