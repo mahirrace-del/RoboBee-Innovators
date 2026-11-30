@@ -256,13 +256,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           href="/dashboard/curriculum"
           className={isAct("/dashboard/curriculum")}
           onClick={closeSidebar}
-          title="Learning Deck (38 Classes)"
+          title="Curriculum Pathway & View-Only Slides"
         >
           <BookOpen size={18} className={styles.navIcon} />
           {!sidebarCollapsed && (
             <>
-              <span className={styles.navLabel}>Learning Deck</span>
-              <span className={styles.navPill}>38 Classes</span>
+              <span className={styles.navLabel}>Curriculum</span>
+              <span className={styles.navPill}>Month 1</span>
             </>
           )}
         </Link>
@@ -420,11 +420,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               href="/dashboard/admin/curriculum"
               className={isAct("/dashboard/admin/curriculum")}
               onClick={closeSidebar}
-              title="Curriculum & Classroom Studio"
+              title="Curriculum & Student Slide Questions"
               style={{ color: "#9c6f18", fontWeight: 700 }}
             >
               <Radio size={18} className={styles.navIcon} />
-              {!sidebarCollapsed && <span className={styles.navLabel}>Classroom Studio</span>}
+              {!sidebarCollapsed && <span className={styles.navLabel}>Curriculum &amp; Q&amp;A</span>}
             </Link>
             <Link
               href="/dashboard/admin/competitions"

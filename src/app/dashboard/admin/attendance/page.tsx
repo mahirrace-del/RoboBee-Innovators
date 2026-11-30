@@ -23,7 +23,7 @@ import {
   resolveUniquePresentMemberIds,
   isMemberPresentInSession
 } from "@/lib/scheduleAttendance";
-import { ProjectorView } from "@/components/curriculum/ProjectorView";
+import { ProtectedSlideViewer } from "@/components/curriculum/ProtectedSlideViewer";
 import styles from "./admin-attendance.module.css";
 import { 
   Calendar, CheckCircle, Clock, Users, Trash2, 
@@ -1045,10 +1045,10 @@ export default function AdminAttendancePage() {
         </div>
       )}
 
-      {/* Projector View Modal */}
-      {projectorLesson && (
-        <ProjectorView
-          lesson={projectorLesson}
+      {/* View-Only Slide Deck Modal */}
+      {projectorLesson && projectorLesson.classData.status === "live" && (
+        <ProtectedSlideViewer
+          classData={projectorLesson.classData}
           onClose={() => setProjectorLesson(null)}
         />
       )}

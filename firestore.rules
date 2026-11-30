@@ -44,6 +44,8 @@ rules_version = '2';
 //    - treasury_expenses/{id}: Expense entries, category, amount, approval status
 //    - recruitment/{id}: Join applications, resume/portfolio, status
 //    - curriculum_slide_decks/{id}: Slide decks, deck metadata, modules
+//    - curriculum_questions/{questionId}: Slide-anchored student Q&A (courseId, monthNumber, classId, classNumber, classTitle, slideNumber, slideTitle, question, studentUid, studentName, studentEmail, status, createdAt, mentorReply, solvedAt, solvedBy)
+//    - curriculum_progress/{userId}: Per-student viewed-slides & class progress keyed by userId
 //    - hardware/{id}: Legacy hardware records
 //
 // ==============================================================================
@@ -76,6 +78,81 @@ service cloud.firestore {
     // Checks if the user is the owner of a document keyed by userId
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Validates student-submitted curriculum slide Q&A creation payloads
+    function isValidCurriculumQuestionCreate(data) {
+      return data.keys().hasOnly([
+               'courseId', 'monthNumber', 'classId', 'classNumber', 'classTitle',
+               'slideNumber', 'slideTitle', 'question', 'studentUid',
+               'studentName', 'studentEmail', 'status', 'createdAt'
+             ]) &&
+             data.studentUid is string &&
+             data.studentUid == request.auth.uid &&
+             data.status == 'open' &&
+             data.question is string &&
+             data.question.size() >= 3 &&
+             data.question.size() <= 1500 &&
+             data.courseId is string &&
+             data.courseId.size() >= 1 &&
+             data.courseId.size() <= 100 &&
+             data.classId is string &&
+             data.classId.size() >= 1 &&
+             data.classId.size() <= 100 &&
+             data.slideNumber is int &&
+             data.slideNumber >= 1 &&
+             data.slideNumber <= 100 &&
+             (!('monthNumber' in data) || (data.monthNumber is int && data.monthNumber >= 0 && data.monthNumber <= 24)) &&
+             (!('classNumber' in data) || (data.classNumber is int && data.classNumber >= 0 && data.classNumber <= 200)) &&
+             (!('classTitle' in data) || (data.classTitle is string && data.classTitle.size() <= 200)) &&
+             (!('slideTitle' in data) || (data.slideTitle is string && data.slideTitle.size() <= 200)) &&
+             (!('studentName' in data) || (data.studentName is string && data.studentName.size() <= 120)) &&
+             (!('studentEmail' in data) || (data.studentEmail is string && data.studentEmail.size() <= 200)) &&
+             (!('createdAt' in data) || data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 64));
+    }
+
+    // Validates admin/mentor updates on curriculum slide Q&A documents
+    function isValidCurriculumQuestionUpdate(data) {
+      return data.studentUid == resource.data.studentUid &&
+             data.status in ['open', 'solved'] &&
+             data.question is string &&
+             data.question.size() >= 3 &&
+             data.question.size() <= 1500 &&
+             data.courseId is string &&
+             data.courseId.size() >= 1 &&
+             data.courseId.size() <= 100 &&
+             data.classId is string &&
+             data.classId.size() >= 1 &&
+             data.classId.size() <= 100 &&
+             data.slideNumber is int &&
+             data.slideNumber >= 1 &&
+             data.slideNumber <= 100 &&
+             (!('mentorReply' in data) || data.mentorReply == null || (data.mentorReply is string && data.mentorReply.size() <= 4000)) &&
+             (!('solvedBy' in data) || data.solvedBy == null || (data.solvedBy is string && data.solvedBy.size() <= 150)) &&
+             (!('solvedAt' in data) || data.solvedAt == null || data.solvedAt is timestamp || (data.solvedAt is string && data.solvedAt.size() <= 64));
+    }
+
+    // Validates per-student curriculum slide progress documents
+    function isValidCurriculumProgress(data, userId) {
+      return data.keys().size() <= 200 &&
+             (!('userId' in data) || data.userId == userId) &&
+             (!('uid' in data) || data.uid == userId) &&
+             (!('studentUid' in data) || data.studentUid == userId) &&
+             (!('viewedSlides' in data) ||
+               (data.viewedSlides is map && data.viewedSlides.size() <= 2000) ||
+               (data.viewedSlides is list && data.viewedSlides.size() <= 2000)) &&
+             (!('completedClasses' in data) ||
+               (data.completedClasses is map && data.completedClasses.size() <= 200) ||
+               (data.completedClasses is list && data.completedClasses.size() <= 200)) &&
+             (!('lastCourseId' in data) || data.lastCourseId == null ||
+               (data.lastCourseId is string && data.lastCourseId.size() <= 100)) &&
+             (!('lastClassId' in data) || data.lastClassId == null ||
+               (data.lastClassId is string && data.lastClassId.size() <= 100)) &&
+             (!('lastSlideNumber' in data) || data.lastSlideNumber == null ||
+               (data.lastSlideNumber is int && data.lastSlideNumber >= 0 && data.lastSlideNumber <= 100)) &&
+             (!('updatedAt' in data) || data.updatedAt == null ||
+               data.updatedAt is timestamp ||
+               (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
     // ==========================================================================
@@ -243,10 +320,31 @@ service cloud.firestore {
       allow create: if true;
     }
 
-    // Curriculum Slide Decks
+    // Curriculum Slide Decks (Legacy / Studio Sync)
     match /curriculum_slide_decks/{id} {
       allow read: if isAuthenticated();
       allow write: if isAdmin();
+    }
+
+    // Member-Only Curriculum Slide Q&A (Student Submit & Own Read, Mentor/Admin Resolve)
+    match /curriculum_questions/{questionId} {
+      allow read: if isAdmin() || (
+        isAuthenticated() && resource.data.studentUid == request.auth.uid
+      );
+      allow create: if isAuthenticated() && isValidCurriculumQuestionCreate(request.resource.data);
+      allow update: if isAdmin() && isValidCurriculumQuestionUpdate(request.resource.data);
+      allow delete: if isAdmin() || (
+        isAuthenticated() &&
+        resource.data.studentUid == request.auth.uid &&
+        resource.data.status == 'open'
+      );
+    }
+
+    // Per-Student Curriculum Viewed-Slides Progress
+    match /curriculum_progress/{userId} {
+      allow read: if isAdmin() || isOwner(userId);
+      allow create, update: if (isAdmin() || isOwner(userId)) && isValidCurriculumProgress(request.resource.data, userId);
+      allow delete: if isAdmin() || isOwner(userId);
     }
 
     // Legacy Hardware Collection
