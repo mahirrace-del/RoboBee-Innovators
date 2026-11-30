@@ -534,5 +534,8 @@ button.previewPathBtn:disabled {
   .trackCard,
   .monthCard,
   .openPathBtn,
-  .classCard,
+  .classCard {
+    transition: none;
+    transform: none;
+  }
 }
