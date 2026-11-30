@@ -256,10 +256,16 @@ export default function DashboardOverview() {
   );
 
   // Schedule Progression
-  const progression = useMemo(
-    () => calculateScheduleProgression(sessions),
-    [sessions]
-  );
+  const progression = useMemo(() => {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const currentSessions = sessions.filter((session) => {
+      if (session.status !== "upcoming") return true;
+      const sessionDay = session.date.slice(0, 10);
+      return !/^\d{4}-\d{2}-\d{2}$/.test(sessionDay) || sessionDay >= today;
+    });
+    return calculateScheduleProgression(currentSessions);
+  }, [sessions]);
 
   // Admin KPI Calculations
   const overdueTotalCount = useMemo(
@@ -331,7 +337,7 @@ export default function DashboardOverview() {
           ? `Linked to Competition: ${c.competitionName}`
           : c.notes || "Hardware Lab Requisition",
         tag: c.isOverdue ? "OVERDUE" : "LAB GEAR",
-        color: c.isOverdue ? "#EF4444" : "#06B6D4",
+        color: c.isOverdue ? "#a53d33" : "#9c6f18",
       });
     });
 
@@ -344,7 +350,7 @@ export default function DashboardOverview() {
           t.assignedTo === "GENERAL" ? "All Members" : t.assignedTo
         }${t.competitionName ? ` • ${t.competitionName}` : ""}`,
         tag: t.stage.toUpperCase().replace("_", " "),
-        color: t.stage === "completed" ? "#10B981" : "#9c6f18",
+        color: t.stage === "completed" ? "#477455" : "#70263a",
       });
     });
 
@@ -352,10 +358,10 @@ export default function DashboardOverview() {
       events.push({
         id: `pay_${p.id}`,
         type: "finance",
-        title: `Member Payment (${p.amount} BDT via ${p.method})`,
-        subtitle: `Type: ${p.type} • Status: ${p.status}`,
+        title: p.status === "verified" ? "Member payment verified" : "Member payment needs review",
+        subtitle: `${p.type || "Member payment"} · ${p.method || "Manual entry"}`,
         tag: p.status === "verified" ? "VERIFIED" : "PENDING",
-        color: p.status === "verified" ? "#10B981" : "#9c6f18",
+        color: p.status === "verified" ? "#477455" : "#9c6f18",
       });
     });
 
@@ -366,15 +372,15 @@ export default function DashboardOverview() {
   let score = attendanceCount * 10 + myCompletedTasksCount * 15;
   if (score < 0) score = 0;
 
-  let scoreGrade = "Needs Improvement";
-  let scoreColor = "#EF4444";
+  let scoreGrade = "Getting started";
+  let scoreColor = "#9c6f18";
   if (score >= 50) {
     scoreGrade = "Solid Contributor";
     scoreColor = "#9c6f18";
   }
   if (score >= 100) {
     scoreGrade = "Top Innovator";
-    scoreColor = "#10B981";
+    scoreColor = "#477455";
   }
 
   return (
@@ -384,13 +390,13 @@ export default function DashboardOverview() {
         <div>
           <h1 className={styles.title}>
             {isAdmin && viewMode === "command"
-              ? "Operations overview"
+              ? "Team overview"
               : `Welcome back, ${userData?.name || "Innovator"}!`}
           </h1>
           <p className={styles.subtitle}>
             {isAdmin && viewMode === "command"
-              ? "The lab, team, and finance updates that need attention today."
-              : "Your tasks, upcoming classes, and equipment in one place."}
+              ? "A clear view of today’s priorities across the lab and team."
+              : "Your learning, builds, and lab essentials in one place."}
           </p>
         </div>
 
@@ -419,65 +425,12 @@ export default function DashboardOverview() {
       </div>
 
       {/* Omnichannel Messaging & AI Control Quick Launch Banner (ADMIN ONLY) */}
-      {isAdmin && (
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "1rem",
-            padding: "1rem 1.25rem",
-            marginBottom: "1.25rem",
-            borderRadius: "14px",
-            background: "linear-gradient(135deg, #27211d 0%, #4a151b 100%)",
-            color: "#fff",
-            boxShadow: "0 6px 20px rgba(122, 28, 36, 0.14)",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "0.85rem" }}>
-            <div
-              style={{
-                width: "42px",
-                height: "42px",
-                borderRadius: "10px",
-                background: "rgba(255,255,255,0.12)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <MessageSquare size={22} color="#fbbf24" />
-            </div>
-            <div>
-              <div style={{ fontWeight: 800, fontSize: "0.98rem", color: "#fff" }}>
-                Admin Only: Omnichannel Messaging &amp; AI Task Control (WhatsApp • Messenger • Instagram)
-              </div>
-              <div style={{ fontSize: "0.78rem", color: "rgba(255,255,255,0.78)", marginTop: "0.15rem" }}>
-                View all WhatsApp chats, keep personal contacts on 0-token privacy, summarize ongoing projects, and finalize confirmed tasks to the Sprint Board.
-              </div>
-            </div>
-          </div>
-          <Link
-            href="/dashboard/messages"
-            style={{
-              padding: "0.55rem 1.1rem",
-              borderRadius: "9px",
-              background: "#fbbf24",
-              color: "#1e1b18",
-              fontWeight: 800,
-              fontSize: "0.82rem",
-              textDecoration: "none",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.4rem",
-              whiteSpace: "nowrap",
-            }}
-          >
-            <span>Open Messaging Control Panel</span>
-            <ArrowUpRight size={15} />
-          </Link>
-        </div>
+      {isAdmin && viewMode === "command" && (
+        <Link href="/dashboard/messages" className={styles.adminMessageLink}>
+          <span className={styles.adminMessageIcon}><MessageSquare size={17} aria-hidden="true" /></span>
+          <span><strong>Team messages</strong><small>Review conversations and confirmed task handoffs.</small></span>
+          <span className={styles.adminMessageAction}>Open messages <ArrowUpRight size={15} aria-hidden="true" /></span>
+        </Link>
       )}
 
       {/* =====================================================================
@@ -492,20 +445,20 @@ export default function DashboardOverview() {
               <div>
                 <div className={styles.kpiHeader}>
                   <span className={styles.kpiTitle}>Active Lab Checkouts</span>
-                  <Cpu size={18} color="#06B6D4" />
+                  <Cpu size={18} color="#70263a" />
                 </div>
                 <div className={styles.kpiValue}>{allCheckouts.length}</div>
               </div>
               <div className={styles.kpiMeta}>
                 <span
                   style={{
-                    color: overdueTotalCount > 0 ? "#EF4444" : "#10B981",
+                    color: overdueTotalCount > 0 ? "#a53d33" : "#477455",
                     fontWeight: 700,
                   }}
                 >
                   {overdueTotalCount > 0
-                    ? `⚠️ ${overdueTotalCount} Overdue Return(s)`
-                    : "✓ All on schedule"}
+                    ? `${overdueTotalCount} overdue return${overdueTotalCount === 1 ? "" : "s"}`
+                    : "All on schedule"}
                 </span>
                 <Link
                   href="/dashboard/checkout"
@@ -549,7 +502,7 @@ export default function DashboardOverview() {
               <div>
                 <div className={styles.kpiHeader}>
                   <span className={styles.kpiTitle}>Net Treasury Balance</span>
-                  <DollarSign size={18} color="#10B981" />
+                  <DollarSign size={18} color="#70263a" />
                 </div>
                 <div
                   className={styles.kpiValue}
@@ -589,12 +542,12 @@ export default function DashboardOverview() {
               <div className={styles.kpiMeta}>
                 <span
                   style={{
-                    color: progression.activeSession ? "#10B981" : "#6f665e",
+                    color: progression.activeSession ? "#477455" : "#6f665e",
                     fontWeight: 700,
                   }}
                 >
                   {progression.activeSession
-                    ? `🔴 Live: ${progression.activeSession.lessonCode}`
+                    ? `Live now · ${progression.activeSession.lessonCode}`
                     : `Next: ${progression.suggestedNextLesson.code}`}
                 </span>
                 <Link
@@ -627,7 +580,7 @@ export default function DashboardOverview() {
                 </div>
               ) : (
                 <div className={styles.streamList}>
-                  {activityStream.map((ev) => (
+                    {activityStream.slice(0, 4).map((ev) => (
                     <div key={ev.id} className={styles.streamItem}>
                       <div className={styles.streamLeft}>
                         <div
@@ -683,12 +636,12 @@ export default function DashboardOverview() {
 
               <div className={styles.streamList}>
                 {lowStockItems.length === 0 && overdueTotalCount === 0 ? (
-                  <div style={{ padding: "1.75rem", textAlign: "center", color: "#10B981" }}>
-                    ✓ All component stocks are above minimum thresholds and no gear is overdue.
+                <div style={{ padding: "1.75rem", textAlign: "center", color: "#477455" }}>
+                  All equipment is in good shape. No low stock or overdue returns.
                   </div>
                 ) : (
                   <>
-                    {lowStockItems.slice(0, 5).map((item) => (
+                    {lowStockItems.slice(0, 3).map((item) => (
                       <div key={item.id} className={styles.streamItem}>
                         <div>
                           <div className={styles.streamBodyTitle}>{item.name}</div>
@@ -700,15 +653,15 @@ export default function DashboardOverview() {
                           <span
                             className={styles.tagBadge}
                             style={{
-                              background: "rgba(239, 68, 68, 0.18)",
-                              color: "#EF4444",
-                              border: "1px solid rgba(239, 68, 68, 0.4)",
+                              background: "#f9ece9",
+                              color: "#a53d33",
+                              border: "1px solid #edc9c1",
                             }}
                           >
                             {item.quantity} left
                           </span>
                           <Link
-                            href="/dashboard/admin/finance"
+                            href="/dashboard/inventory"
                             style={{
                               fontSize: "0.74rem",
                               color: "#9c6f18",
