@@ -5,7 +5,7 @@ import { signInWithEmailAndPassword, setPersistence, browserLocalPersistence } f
 import { auth, db } from "@/lib/firebase";
 import { doc, getDoc } from "firebase/firestore";
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/context/AuthContext";
+import { isMasterAdmin, useAuth } from "@/context/AuthContext";
 import Link from "next/link";
 import styles from "./portal.module.css";
 
@@ -37,23 +37,38 @@ export default function PortalLogin() {
         await setPersistence(auth, browserLocalPersistence);
       }
 
-      try {
-        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
-        // Ensure a member who updated their portal email signs in with the new email (not the superseded one)
-        const userSnap = await getDoc(doc(db, "users", cred.user.uid)).catch(() => null);
-        if (userSnap && userSnap.exists()) {
-          const activePortalEmail = String(userSnap.data()?.email || "")
-            .trim()
-            .toLowerCase();
-          if (activePortalEmail && activePortalEmail !== cleanEmail) {
+      const verifySignedInProfile = async (uid: string, authEmail: string | null) => {
+        const userSnap = await getDoc(doc(db, "users", uid)).catch(() => null);
+        if (!userSnap || !userSnap.exists()) {
+          if (!isMasterAdmin(authEmail, uid)) {
             await signOut();
             setError(
-              "Your login email has been updated. Please sign in using your new approved email address."
+              "No matching RoboBee member account was found for this login. Please contact an Admin or apply via Recruitment."
             );
-            return;
+            return false;
           }
+          return true;
         }
-        router.replace("/dashboard");
+
+        const activePortalEmail = String(userSnap.data()?.email || "")
+          .trim()
+          .toLowerCase();
+        if (activePortalEmail && activePortalEmail !== cleanEmail) {
+          await signOut();
+          setError(
+            "Your login email has been updated. Please sign in using your new approved email address."
+          );
+          return false;
+        }
+        return true;
+      };
+
+      try {
+        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        const ok = await verifySignedInProfile(cred.user.uid, cred.user.email);
+        if (ok) {
+          router.replace("/dashboard");
+        }
       } catch (primaryErr: any) {
         // Fallback: resolve updated portal email -> underlying Firebase Auth email if verified
         const res = await fetch("/api/auth/resolve-login", {
@@ -65,8 +80,11 @@ export default function PortalLogin() {
         if (res.ok) {
           const data = await res.json();
           if (data?.ok && data?.authEmail) {
-            await signInWithEmailAndPassword(auth, data.authEmail, password);
-            router.replace("/dashboard");
+            const cred = await signInWithEmailAndPassword(auth, data.authEmail, password);
+            const ok = await verifySignedInProfile(cred.user.uid, cred.user.email);
+            if (ok) {
+              router.replace("/dashboard");
+            }
             return;
           }
         }

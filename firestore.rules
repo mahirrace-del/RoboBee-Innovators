@@ -201,9 +201,26 @@ service cloud.firestore {
     // 2. User Profiles & RBAC
     // ==========================================================================
 
-    // Users collection: User can read and write their own profile, or Admin
+    // Users collection: Admins have full access; owners can read their profile,
+    // create only as 'pending' without privilege fields, update non-privileged
+    // profile fields, and delete only if their application was 'declined'.
     match /users/{userId} {
-      allow read, write: if isAdmin() || isOwner(userId);
+      allow read: if isAdmin() || isOwner(userId);
+      allow create: if isAdmin() || (
+        isOwner(userId) &&
+        request.resource.data.role == 'pending' &&
+        !('permissions' in request.resource.data) &&
+        !('rolePreset' in request.resource.data) &&
+        !('isSuperAdmin' in request.resource.data) &&
+        (!('allowedCourses' in request.resource.data) || request.resource.data.allowedCourses.size() == 0)
+      );
+      allow update: if isAdmin() || (
+        isOwner(userId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'role', 'permissions', 'rolePreset', 'roleTitle', 'allowedCourses', 'memberCode', 'isSuperAdmin'
+        ])
+      );
+      allow delete: if isAdmin() || (isOwner(userId) && resource.data.role == 'declined');
     }
 
     // ==========================================================================

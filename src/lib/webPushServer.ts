@@ -107,8 +107,7 @@ export async function verifyAdminIdToken(
 
   if (
     MASTER_ADMIN_EMAILS.has(email) ||
-    MASTER_ADMIN_UIDS.has(uid) ||
-    email.includes("mahir")
+    MASTER_ADMIN_UIDS.has(uid)
   ) {
     return { uid, email };
   }

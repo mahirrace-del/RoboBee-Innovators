@@ -45,7 +45,10 @@ export default function MembersManagementPage() {
     
     try {
       await updateDoc(doc(db, "users", userId), {
-        role: newRole
+        role: newRole,
+        ...(newRole === "admin"
+          ? { rolePreset: "admin", roleTitle: "Administrator" }
+          : { rolePreset: "member", permissions: [], roleTitle: "" }),
       });
       alert("Role updated successfully!");
     } catch (error) {
@@ -91,7 +94,7 @@ export default function MembersManagementPage() {
         <div style={{ background: 'rgba(0, 210, 255, 0.1)', border: '1px solid rgba(0, 210, 255, 0.3)', padding: '1rem', borderRadius: 'var(--radius-sm)', marginBottom: '2rem' }}>
           <h3 style={{ color: '#00d2ff', marginBottom: '0.5rem', fontSize: '1rem' }}>How to add new members?</h3>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', lineHeight: '1.5' }}>
-            To invite a new member, ask them to go to <strong>/portal/setup</strong> or the recruitment page to create their account. Once they register, they will automatically appear here as a "member" and you can optionally upgrade them to an "admin".
+            New applicants should submit a membership request through the public <strong>/recruitment</strong> page, or an Admin can provision an offline profile inside <strong>/dashboard/members</strong>. Once approved, they join as standard members unless explicitly promoted to Admin.
           </p>
         </div>
 

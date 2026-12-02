@@ -13,6 +13,27 @@ export interface WelcomeMessageInput {
 }
 
 /**
+ * Client- & server-safe Bangladesh / international phone normalizer for wa.me links.
+ */
+export function normalizeWhatsAppDigits(phone: string): string {
+  if (!phone) return "";
+  let digits = String(phone).replace(/\D/g, "");
+  if (digits.startsWith("00880")) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith("88001") && digits.length === 14) {
+    digits = "880" + digits.slice(4);
+  }
+  if (digits.startsWith("01") && digits.length === 11) {
+    digits = "88" + digits;
+  }
+  if (digits.startsWith("1") && digits.length === 10) {
+    digits = "880" + digits;
+  }
+  return digits;
+}
+
+/**
  * Formats the official RoboBee Innovators WhatsApp acceptance & onboarding message.
  */
 export function buildMemberWelcomeMessage(input: WelcomeMessageInput): string {
@@ -59,13 +80,13 @@ export function buildMemberWelcomeMessage(input: WelcomeMessageInput): string {
 }
 
 /**
- * Builds a pre-filled wa.me deep link for instant manual dispatch fallback.
+ * Builds a pre-filled wa.me deep link for instant manual dispatch from your own WhatsApp.
  */
 export function buildWhatsAppDeepLink(
-  normalizedDigits: string,
+  phoneOrDigits: string,
   messageText: string
 ): string {
-  const digits = (normalizedDigits || "").replace(/\D/g, "");
-  if (!digits) return "";
+  const digits = normalizeWhatsAppDigits(phoneOrDigits);
+  if (!digits || digits.length < 8) return "";
   return `https://wa.me/${digits}?text=${encodeURIComponent(messageText)}`;
 }

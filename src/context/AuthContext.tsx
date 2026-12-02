@@ -14,14 +14,14 @@ const MASTER_ADMIN_EMAILS = [
 
 const MASTER_ADMIN_UIDS = [
   "C2OOIbUqumPNFx6GS42eD40380V2",
+  "LFfKFwMtLlOME2g39Foevsiq4c93",
 ];
 
 export const isMasterAdmin = (email?: string | null, uid?: string | null) => {
   const normEmail = (email || "").toLowerCase().trim();
   return (
     MASTER_ADMIN_EMAILS.includes(normEmail) ||
-    (Boolean(uid) && MASTER_ADMIN_UIDS.includes(uid!)) ||
-    normEmail.includes("mahir")
+    (Boolean(uid) && MASTER_ADMIN_UIDS.includes(uid!))
   );
 };
 
@@ -141,8 +141,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                 setRole("admin");
                 setUserData({ id: currentUser.uid, ...data, role: "admin", isSuperAdmin: true });
               } else {
-                setRole(data.role as "admin" | "member" | "pending" | "declined");
-                setUserData({ id: currentUser.uid, ...data });
+                const resolvedRole: "admin" | "member" | "pending" | "declined" =
+                  data.role === "admin" ||
+                  data.role === "member" ||
+                  data.role === "pending" ||
+                  data.role === "declined"
+                    ? data.role
+                    : "pending";
+                setRole(resolvedRole);
+                setUserData({ id: currentUser.uid, ...data, role: resolvedRole });
               }
             } else {
               if (isFounderAdmin) {

@@ -132,10 +132,10 @@ export function hasPermission(userData: any, permission: PermissionKey | string)
     return true;
   }
 
-  // Support preset role names if stored in user.role or user.rolePreset
-  const activeRole = userData.rolePreset || userData.role;
+  // Support non-admin preset role names if stored in user.rolePreset or user.role
+  const activeRole = userData.rolePreset === "admin" ? userData.role : (userData.rolePreset || userData.role);
   const preset = ROLE_PRESETS.find(p => p.id === activeRole);
-  if (preset && preset.permissions.includes(permission as PermissionKey)) {
+  if (preset && preset.id !== "admin" && preset.permissions.includes(permission as PermissionKey)) {
     return true;
   }
 
@@ -147,7 +147,7 @@ export function hasPermission(userData: any, permission: PermissionKey | string)
  */
 export function getUserRoleBadge(userData: any): { label: string; color: string; background: string } {
   if (!userData) {
-    return { label: "Admin", color: "#00d2ff", background: "rgba(0, 210, 255, 0.15)" };
+    return { label: "Member", color: "#6f665e", background: "rgba(111, 102, 94, 0.12)" };
   }
 
   const email = String(userData.email || "").toLowerCase().trim();
@@ -156,8 +156,8 @@ export function getUserRoleBadge(userData: any): { label: string; color: string;
     email === "mahir.race@gmail.com" ||
     email === "race.mahir@gmail.com" ||
     email === "rest.mahir@gmail.com" ||
-    email.includes("mahir") ||
-    uid === "C2OOIbUqumPNFx6GS42eD40380V2";
+    uid === "C2OOIbUqumPNFx6GS42eD40380V2" ||
+    uid === "LFfKFwMtLlOME2g39Foevsiq4c93";
 
   if (userData.role === "admin" || isMaster) {
     return { label: "Admin", color: "#00d2ff", background: "rgba(0, 210, 255, 0.15)" };

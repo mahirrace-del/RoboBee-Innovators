@@ -8,6 +8,7 @@ import Link from "next/link";
 import { Check, Copy, ExternalLink, MessageCircle } from "lucide-react";
 import {
   buildMemberWelcomeMessage,
+  buildWhatsAppDeepLink,
   DEFAULT_CLASS_SCHEDULE,
   DEFAULT_PORTAL_URL,
   WELCOME_SCHEDULE_STORAGE_KEY,
@@ -28,7 +29,6 @@ interface MergedApp {
   reason?: string;
   status: "pending" | "approved" | "rejected";
   submittedAt?: string;
-  welcomeWhatsAppSentAt?: string;
 }
 
 interface WelcomeBannerState {
@@ -41,15 +41,15 @@ interface WelcomeBannerState {
 }
 
 export default function AdminRecruitmentPage() {
-  const { role, user: currentUser } = useAuth();
+  const { role } = useAuth();
   const [recruitmentDocs, setRecruitmentDocs] = useState<any[]>([]);
   const [userDocs, setUserDocs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<string>("pending");
 
-  const [autoSendWhatsApp, setAutoSendWhatsApp] = useState(true);
   const [nextClassSchedule, setNextClassSchedule] = useState(DEFAULT_CLASS_SCHEDULE);
   const [showPreview, setShowPreview] = useState(false);
-  const [sendingWelcomeKey, setSendingWelcomeKey] = useState<string | null>(null);
+  const [approvingKey, setApprovingKey] = useState<string | null>(null);
   const [welcomeBanner, setWelcomeBanner] = useState<WelcomeBannerState | null>(null);
 
   useEffect(() => {
@@ -131,7 +131,6 @@ export default function AdminRecruitmentPage() {
         reason: r.reason,
         status: derivedStatus,
         submittedAt: r.submittedAt || matchedUser?.joinedAt || matchedUser?.createdAt,
-        welcomeWhatsAppSentAt: r.welcomeWhatsAppSentAt || matchedUser?.welcomeWhatsAppSentAt,
       });
     });
 
@@ -153,7 +152,6 @@ export default function AdminRecruitmentPage() {
         reason: u.reason,
         status: u.role === "declined" ? "rejected" : "pending",
         submittedAt: u.joinedAt || u.createdAt,
-        welcomeWhatsAppSentAt: u.welcomeWhatsAppSentAt,
       });
     });
 
@@ -165,99 +163,40 @@ export default function AdminRecruitmentPage() {
     return list;
   }, [recruitmentDocs, userDocs]);
 
-  const sendWelcomeToApp = async (app: MergedApp, fromApproval: boolean) => {
-    if (!app.phone || !app.phone.trim()) {
-      setWelcomeBanner({
-        type: "warning",
-        summary: fromApproval
-          ? `Approved ${app.name}, but no phone number is on file for WhatsApp.`
-          : `Cannot send WhatsApp to ${app.name}: no phone number on file.`,
-      });
-      return;
-    }
+  const filteredApplications = useMemo(
+    () => applications.filter((a) => statusFilter === "all" || a.status === statusFilter),
+    [applications, statusFilter]
+  );
 
-    setSendingWelcomeKey(app.key);
-    try {
-      const idToken = currentUser ? await currentUser.getIdToken() : "";
-      const portalUrl =
-        typeof window !== "undefined" ? `${window.location.origin}/portal` : DEFAULT_PORTAL_URL;
+  const showReadyMadeWelcome = (app: MergedApp, fromApproval: boolean) => {
+    const portalUrl =
+      typeof window !== "undefined" ? `${window.location.origin}/portal` : DEFAULT_PORTAL_URL;
+    const messageText = buildMemberWelcomeMessage({
+      name: app.name,
+      email: app.email,
+      classSchedule: nextClassSchedule.trim() || DEFAULT_CLASS_SCHEDULE,
+      portalUrl,
+    });
+    const fallbackWaMeUrl = app.phone
+      ? buildWhatsAppDeepLink(app.phone, messageText)
+      : "";
 
-      const res = await fetch("/api/whatsapp/welcome-member", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-        },
-        body: JSON.stringify({
-          name: app.name,
-          phone: app.phone,
-          email: app.email,
-          institution: app.institution,
-          classLevel: app.classLevel,
-          classSchedule: nextClassSchedule.trim() || DEFAULT_CLASS_SCHEDULE,
-          portalUrl,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || "Failed to send WhatsApp welcome message.");
-      }
-
-      if (data.dispatched) {
-        const sentAt = new Date().toISOString();
-        if (app.recruitmentId) {
-          await updateDoc(doc(db, "recruitment", app.recruitmentId), {
-            welcomeWhatsAppSentAt: sentAt,
-          }).catch(() => {});
-        }
-        if (app.userId) {
-          await setDoc(
-            doc(db, "users", app.userId),
-            { welcomeWhatsAppSentAt: sentAt },
-            { merge: true }
-          ).catch(() => {});
-        }
-
-        setWelcomeBanner({
-          type: "success",
-          summary: `${
-            fromApproval ? `Approved ${app.name} and sent` : "Sent"
-          } WhatsApp welcome message to +${data.normalizedPhone || app.phone}!`,
-          detail: data.usedTemplate
-            ? "Delivered using approved Meta WhatsApp template."
-            : "Dispatched via your linked Meta WhatsApp Cloud API (if the contact has never messaged you before, use Open in WhatsApp below if Meta holds it outside the 24h window).",
-          fallbackWaMeUrl: data.fallbackWaMeUrl,
-          messageText: data.messageText,
-        });
-      } else {
-        setWelcomeBanner({
-          type: "warning",
-          summary: `${
-            fromApproval ? `Approved ${app.name}, but automated` : "Automated"
-          } WhatsApp delivery failed (${
-            data.errorMessage || "Outside 24-hour customer service window"
-          }).`,
-          detail:
-            "Use the 1-click button below to open your WhatsApp with the message pre-filled.",
-          fallbackWaMeUrl: data.fallbackWaMeUrl,
-          messageText: data.messageText,
-        });
-      }
-    } catch (waErr: any) {
-      setWelcomeBanner({
-        type: "error",
-        summary: `${
-          fromApproval ? `Approved ${app.name}, but WhatsApp` : "WhatsApp"
-        } welcome error: ${waErr?.message || "Request failed."}`,
-      });
-    } finally {
-      setSendingWelcomeKey(null);
-    }
+    setWelcomeBanner({
+      type: "success",
+      summary: fromApproval
+        ? `Approved ${app.name} as a Member ✓ — Ready-Made Welcome Message`
+        : `Ready-Made Welcome Message for ${app.name}`,
+      detail:
+        "Copy the welcome message below and send it manually from your own WhatsApp account.",
+      fallbackWaMeUrl: fallbackWaMeUrl || undefined,
+      messageText,
+      copied: false,
+    });
   };
 
   const handleUpdateStatus = async (app: MergedApp, newStatus: "approved" | "rejected") => {
-    if (sendingWelcomeKey === app.key) return;
+    if (approvingKey === app.key) return;
+    setApprovingKey(app.key);
     try {
       if (app.recruitmentId) {
         await updateDoc(doc(db, "recruitment", app.recruitmentId), { status: newStatus });
@@ -269,6 +208,9 @@ export default function AdminRecruitmentPage() {
             role: newStatus === "approved" ? "member" : "declined",
             ...(newStatus === "approved"
               ? {
+                  rolePreset: "member",
+                  permissions: [],
+                  roleTitle: "",
                   allowedCourses: ["junior_explorers"],
                   approvedAt: new Date().toISOString(),
                 }
@@ -278,17 +220,19 @@ export default function AdminRecruitmentPage() {
         );
       }
 
-      if (newStatus === "approved" && autoSendWhatsApp) {
-        await sendWelcomeToApp(app, true);
-      } else if (newStatus === "approved") {
+      if (newStatus === "approved") {
+        showReadyMadeWelcome(app, true);
+      } else {
         setWelcomeBanner({
-          type: "success",
-          summary: `Approved ${app.name} as a RoboBee Innovators member.`,
+          type: "warning",
+          summary: `Declined application from ${app.name}.`,
         });
       }
     } catch (error) {
       console.error("Error updating status:", error);
       alert("Failed to update status.");
+    } finally {
+      setApprovingKey(null);
     }
   };
 
@@ -319,7 +263,7 @@ export default function AdminRecruitmentPage() {
             Recruitment Applications
           </h1>
           <p style={{ color: "var(--text-secondary)" }}>
-            Review and approve new applications to join RoboBee Innovators.
+            Review and approve new member applications to join RoboBee Innovators.
           </p>
         </div>
         <Link
@@ -342,7 +286,52 @@ export default function AdminRecruitmentPage() {
         </Link>
       </div>
 
-      {/* Automated WhatsApp Welcome Config Bar */}
+      {/* Status Filter Pills */}
+      <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center", marginBottom: "1rem" }}>
+        {["pending", "approved", "rejected", "all"].map((st) => {
+          const count =
+            st === "all"
+              ? applications.length
+              : applications.filter((a) => a.status === st).length;
+          const isSel = statusFilter === st;
+          return (
+            <button
+              key={st}
+              type="button"
+              onClick={() => setStatusFilter(st)}
+              style={{
+                padding: "0.45rem 0.9rem",
+                borderRadius: "8px",
+                border: `1px solid ${isSel ? "#9c6f18" : "var(--border-subtle, #dfd7cc)"}`,
+                background: isSel ? "#6B0F24" : "var(--bg-secondary, #ffffff)",
+                color: isSel ? "#ffffff" : "var(--text-secondary, #6f665e)",
+                fontWeight: 700,
+                fontSize: "0.82rem",
+                cursor: "pointer",
+                textTransform: "capitalize",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.35rem",
+              }}
+            >
+              <span>{st}</span>
+              <span
+                style={{
+                  padding: "0.1rem 0.4rem",
+                  borderRadius: "999px",
+                  fontSize: "0.7rem",
+                  background: isSel ? "rgba(255, 255, 255, 0.25)" : "var(--bg-primary, #f7f5f1)",
+                  color: isSel ? "#ffffff" : "var(--text-secondary, #6f665e)",
+                }}
+              >
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Manual Ready-Made Welcome Message Settings Bar */}
       <div
         className="glass-panel"
         style={{
@@ -362,7 +351,7 @@ export default function AdminRecruitmentPage() {
             flexWrap: "wrap",
           }}
         >
-          <label
+          <div
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -370,18 +359,11 @@ export default function AdminRecruitmentPage() {
               fontSize: "0.88rem",
               fontWeight: 700,
               color: "#6B0F24",
-              cursor: "pointer",
             }}
           >
-            <input
-              type="checkbox"
-              checked={autoSendWhatsApp}
-              onChange={(e) => setAutoSendWhatsApp(e.target.checked)}
-              style={{ accentColor: "#6B0F24", width: "16px", height: "16px" }}
-            />
             <MessageCircle size={16} />
-            <span>Auto-send WhatsApp welcome when accepting recruits</span>
-          </label>
+            <span>Manual WhatsApp Welcome Template (Generated ready to copy after approval)</span>
+          </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", flexWrap: "wrap" }}>
             <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--text-secondary)" }}>
@@ -417,7 +399,7 @@ export default function AdminRecruitmentPage() {
                 cursor: "pointer",
               }}
             >
-              {showPreview ? "Hide Preview" : "Preview Message"}
+              {showPreview ? "Hide Template Preview" : "Preview Template"}
             </button>
           </div>
         </div>
@@ -453,7 +435,7 @@ export default function AdminRecruitmentPage() {
       {welcomeBanner && (
         <div
           style={{
-            padding: "0.9rem 1.05rem",
+            padding: "1rem 1.15rem",
             borderRadius: "10px",
             marginBottom: "1rem",
             background:
@@ -477,14 +459,14 @@ export default function AdminRecruitmentPage() {
                 : "#991b1b",
             display: "flex",
             flexDirection: "column",
-            gap: "0.5rem",
+            gap: "0.65rem",
           }}
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.75rem" }}>
             <div>
-              <div style={{ fontWeight: 800, fontSize: "0.9rem" }}>{welcomeBanner.summary}</div>
+              <div style={{ fontWeight: 800, fontSize: "0.94rem" }}>{welcomeBanner.summary}</div>
               {welcomeBanner.detail && (
-                <div style={{ fontSize: "0.8rem", marginTop: "0.2rem", opacity: 0.92 }}>
+                <div style={{ fontSize: "0.82rem", marginTop: "0.2rem", opacity: 0.92 }}>
                   {welcomeBanner.detail}
                 </div>
               )}
@@ -504,34 +486,28 @@ export default function AdminRecruitmentPage() {
               &times;
             </button>
           </div>
+          {welcomeBanner.messageText && (
+            <textarea
+              readOnly
+              rows={8}
+              value={welcomeBanner.messageText}
+              onClick={(e) => (e.target as HTMLTextAreaElement).select()}
+              style={{
+                width: "100%",
+                padding: "0.75rem 0.9rem",
+                borderRadius: "8px",
+                border: "1px solid #bbf7d0",
+                background: "#ffffff",
+                color: "#1f2937",
+                fontFamily: "inherit",
+                fontSize: "0.82rem",
+                lineHeight: 1.5,
+                resize: "vertical",
+              }}
+            />
+          )}
           {(welcomeBanner.fallbackWaMeUrl || welcomeBanner.messageText) && (
             <div style={{ display: "flex", gap: "0.55rem", flexWrap: "wrap" }}>
-              {welcomeBanner.fallbackWaMeUrl && (
-                <a
-                  href={welcomeBanner.fallbackWaMeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "5px",
-                    padding: "0.42rem 0.85rem",
-                    borderRadius: "6px",
-                    background: "#15803d",
-                    color: "#ffffff",
-                    fontSize: "0.78rem",
-                    fontWeight: 700,
-                    textDecoration: "none",
-                  }}
-                >
-                  <ExternalLink size={13} />
-                  <span>
-                    {welcomeBanner.type === "warning"
-                      ? "Open in WhatsApp to Send Now"
-                      : "Open in WhatsApp"}
-                  </span>
-                </a>
-              )}
               {welcomeBanner.messageText && (
                 <button
                   type="button"
@@ -543,19 +519,44 @@ export default function AdminRecruitmentPage() {
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "5px",
-                    padding: "0.42rem 0.85rem",
+                    padding: "0.48rem 0.95rem",
                     borderRadius: "6px",
-                    background: "#ffffff",
-                    border: "1px solid #d1d5db",
-                    color: "#1f2937",
-                    fontSize: "0.78rem",
+                    background: "#15803d",
+                    border: "none",
+                    color: "#ffffff",
+                    fontSize: "0.8rem",
                     fontWeight: 700,
                     cursor: "pointer",
                   }}
                 >
-                  {welcomeBanner.copied ? <Check size={13} /> : <Copy size={13} />}
-                  <span>{welcomeBanner.copied ? "Copied!" : "Copy Message"}</span>
+                  {welcomeBanner.copied ? <Check size={14} /> : <Copy size={14} />}
+                  <span>
+                    {welcomeBanner.copied ? "Copied Welcome Message!" : "Copy Welcome Message"}
+                  </span>
                 </button>
+              )}
+              {welcomeBanner.fallbackWaMeUrl && (
+                <a
+                  href={welcomeBanner.fallbackWaMeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    padding: "0.48rem 0.95rem",
+                    borderRadius: "6px",
+                    background: "#ffffff",
+                    border: "1px solid #15803d",
+                    color: "#15803d",
+                    fontSize: "0.8rem",
+                    fontWeight: 700,
+                    textDecoration: "none",
+                  }}
+                >
+                  <ExternalLink size={14} />
+                  <span>Open in Your WhatsApp</span>
+                </a>
               )}
             </div>
           )}
@@ -564,13 +565,13 @@ export default function AdminRecruitmentPage() {
 
       {loading ? (
         <p>Loading applications...</p>
-      ) : applications.length === 0 ? (
+      ) : filteredApplications.length === 0 ? (
         <div className="glass-panel" style={{ padding: "2rem", textAlign: "center", color: "var(--text-secondary)" }}>
-          No applications found.
+          No {statusFilter === "all" ? "" : statusFilter} applications found.
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-          {applications.map((app) => (
+          {filteredApplications.map((app) => (
             <div key={app.key} className="glass-panel" style={{ padding: "1.5rem", display: "flex", flexDirection: "column", gap: "0.85rem" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem", flexWrap: "wrap" }}>
                 <div>
@@ -638,22 +639,17 @@ export default function AdminRecruitmentPage() {
                 {app.status !== "approved" && (
                   <button
                     type="button"
-                    disabled={sendingWelcomeKey === app.key}
+                    disabled={approvingKey === app.key}
                     onClick={() => handleUpdateStatus(app, "approved")}
                     style={{ padding: "0.6rem 1.2rem", background: "#16a34a", color: "#fff", border: "none", borderRadius: "var(--radius-sm)", fontWeight: "700", cursor: "pointer" }}
                   >
-                    {sendingWelcomeKey === app.key
-                      ? "Approving & Sending WhatsApp..."
-                      : autoSendWhatsApp
-                      ? "Approve & Send Welcome WhatsApp"
-                      : "Approve Recruit"}
+                    {approvingKey === app.key ? "Approving..." : "Approve Recruit"}
                   </button>
                 )}
-                {app.status === "approved" && app.phone?.trim() && (
+                {app.status === "approved" && (
                   <button
                     type="button"
-                    disabled={sendingWelcomeKey === app.key}
-                    onClick={() => sendWelcomeToApp(app, false)}
+                    onClick={() => showReadyMadeWelcome(app, false)}
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
@@ -668,33 +664,9 @@ export default function AdminRecruitmentPage() {
                       cursor: "pointer",
                     }}
                   >
-                    <MessageCircle size={15} />
-                    <span>
-                      {sendingWelcomeKey === app.key
-                        ? "Sending..."
-                        : app.welcomeWhatsAppSentAt
-                        ? "Resend Welcome WhatsApp"
-                        : "Send Welcome WhatsApp"}
-                    </span>
+                    <Copy size={15} />
+                    <span>Show / Copy Welcome Message</span>
                   </button>
-                )}
-                {app.welcomeWhatsAppSentAt && (
-                  <span
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "4px",
-                      fontSize: "0.78rem",
-                      fontWeight: 700,
-                      color: "#15803d",
-                      background: "#dcfce7",
-                      padding: "0.3rem 0.65rem",
-                      borderRadius: "999px",
-                    }}
-                  >
-                    <Check size={13} />
-                    <span>WhatsApp Welcomed</span>
-                  </span>
                 )}
                 {app.status !== "rejected" && (
                   <button
