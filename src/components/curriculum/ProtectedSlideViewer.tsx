@@ -11,9 +11,12 @@ import {
   Lock,
   Maximize2,
   Minimize2,
+  RotateCcw,
   Send,
   Trash2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { CurriculumClass } from "@/lib/curriculumData";
 import {
@@ -25,6 +28,10 @@ import {
 } from "@/lib/curriculumQuestions";
 import { useAuth } from "@/context/AuthContext";
 import styles from "./protectedSlideViewer.module.css";
+
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 3.5;
+const ZOOM_STEP = 0.25;
 
 interface ProtectedSlideViewerProps {
   classData: CurriculumClass;
@@ -57,9 +64,81 @@ export function ProtectedSlideViewer({
   const [classQuestions, setClassQuestions] = useState<SlideQuestion[]>([]);
   const [localViewed, setLocalViewed] = useState<Set<number>>(() => new Set(viewedSlides));
 
+  // Zoom & Pan state for reading small slide diagrams/code clearly
+  const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState<boolean>(false);
+  const [animateTransform, setAnimateTransform] = useState<boolean>(false);
+
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const canvasShellRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bitmapCacheRef = useRef<Map<number, ImageBitmap>>(new Map());
+  const zoomRef = useRef<number>(1);
+  const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originPanX: number;
+    originPanY: number;
+  } | null>(null);
+  const pinchRef = useRef<{ startDist: number; startZoom: number } | null>(null);
+
+  const clampPan = useCallback((x: number, y: number, targetZoom: number) => {
+    if (targetZoom <= 1.001) return { x: 0, y: 0 };
+    const shell = canvasShellRef.current;
+    if (!shell) return { x: 0, y: 0 };
+    const rect = shell.getBoundingClientRect();
+    const maxX = Math.max(0, (rect.width * (targetZoom - 1)) / 2);
+    const maxY = Math.max(0, (rect.height * (targetZoom - 1)) / 2);
+    return {
+      x: Math.min(maxX, Math.max(-maxX, x)),
+      y: Math.min(maxY, Math.max(-maxY, y)),
+    };
+  }, []);
+
+  const applyZoomAtPoint = useCallback(
+    (nextZoomRaw: number, clientX?: number, clientY?: number, smooth = false) => {
+      const nextZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number(nextZoomRaw.toFixed(3))));
+      const prevZoom = zoomRef.current;
+      const prevPan = panRef.current;
+
+      let nextPan = { x: 0, y: 0 };
+      if (nextZoom > 1.001) {
+        const shell = canvasShellRef.current;
+        if (shell && clientX !== undefined && clientY !== undefined) {
+          const rect = shell.getBoundingClientRect();
+          const mx = clientX - (rect.left + rect.width / 2);
+          const my = clientY - (rect.top + rect.height / 2);
+          const ratio = nextZoom / prevZoom;
+          const rawX = mx - (mx - prevPan.x) * ratio;
+          const rawY = my - (my - prevPan.y) * ratio;
+          nextPan = clampPan(rawX, rawY, nextZoom);
+        } else {
+          const ratio = nextZoom / prevZoom;
+          nextPan = clampPan(prevPan.x * ratio, prevPan.y * ratio, nextZoom);
+        }
+      }
+
+      zoomRef.current = nextZoom;
+      panRef.current = nextPan;
+      setAnimateTransform(smooth);
+      setZoom(nextZoom);
+      setPan(nextPan);
+    },
+    [clampPan]
+  );
+
+  const resetZoom = useCallback(() => {
+    zoomRef.current = 1;
+    panRef.current = { x: 0, y: 0 };
+    dragRef.current = null;
+    setIsPanning(false);
+    setAnimateTransform(true);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, []);
 
   const currentSlideTitle =
     classData.slideTitles[currentSlide - 1] || `${classData.code} — Slide ${String(currentSlide).padStart(2, "0")}`;
@@ -144,6 +223,47 @@ export function ProtectedSlideViewer({
     };
   }, [currentSlide, classData.id, classData.slideCount, fetchSlideBitmap, user?.uid, user?.email]);
 
+  // Reset zoom/pan cleanly when stepping to another slide
+  useEffect(() => {
+    zoomRef.current = 1;
+    panRef.current = { x: 0, y: 0 };
+    dragRef.current = null;
+    pinchRef.current = null;
+    setIsPanning(false);
+    setAnimateTransform(false);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, [currentSlide]);
+
+  // Smooth scroll-wheel zoom centered under the cursor (bound strictly to the slide stage)
+  useEffect(() => {
+    const shell = canvasShellRef.current;
+    if (!shell) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rawFactor = Math.exp(-e.deltaY * 0.0018);
+      const factor = Math.min(1.35, Math.max(0.75, rawFactor));
+      const targetZoom = zoomRef.current * factor;
+      applyZoomAtPoint(targetZoom, e.clientX, e.clientY, false);
+    };
+
+    shell.addEventListener("wheel", handleWheel, { passive: false });
+    return () => shell.removeEventListener("wheel", handleWheel);
+  }, [applyZoomAtPoint]);
+
+  // Keep pan clamped cleanly on viewport/fullscreen resize
+  useEffect(() => {
+    const handleResize = () => {
+      if (zoomRef.current <= 1.001) return;
+      const clamped = clampPan(panRef.current.x, panRef.current.y, zoomRef.current);
+      panRef.current = clamped;
+      setPan(clamped);
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [clampPan]);
+
   // Clean up decoded bitmaps on unmount
   useEffect(() => {
     const cache = bitmapCacheRef.current;
@@ -183,6 +303,15 @@ export function ProtectedSlideViewer({
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
         setCurrentSlide((s) => Math.max(1, s - 1));
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        applyZoomAtPoint(zoomRef.current + ZOOM_STEP, undefined, undefined, true);
+      } else if (e.key === "-" || e.key === "_") {
+        e.preventDefault();
+        applyZoomAtPoint(zoomRef.current - ZOOM_STEP, undefined, undefined, true);
+      } else if (e.key === "0") {
+        e.preventDefault();
+        resetZoom();
       } else if (e.key === "Escape") {
         if (document.fullscreenElement) {
           document.exitFullscreen().catch(() => {});
@@ -194,7 +323,7 @@ export function ProtectedSlideViewer({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [classData.slideCount, onClose]);
+  }, [classData.slideCount, onClose, applyZoomAtPoint, resetZoom]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -293,6 +422,49 @@ export function ProtectedSlideViewer({
             <span>View-Only Slides</span>
           </span>
 
+          <div className={styles.zoomControls} role="group" aria-label="Slide zoom controls">
+            <button
+              type="button"
+              onClick={() => applyZoomAtPoint(zoomRef.current - ZOOM_STEP, undefined, undefined, true)}
+              className={styles.zoomBtn}
+              disabled={zoom <= MIN_ZOOM}
+              title="Zoom out (-)"
+              aria-label="Zoom out"
+            >
+              <ZoomOut size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={resetZoom}
+              className={styles.zoomReadoutBtn}
+              disabled={zoom <= MIN_ZOOM}
+              title="Reset zoom to 100% (0)"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => applyZoomAtPoint(zoomRef.current + ZOOM_STEP, undefined, undefined, true)}
+              className={styles.zoomBtn}
+              disabled={zoom >= MAX_ZOOM}
+              title="Zoom in (+)"
+              aria-label="Zoom in"
+            >
+              <ZoomIn size={15} />
+            </button>
+            {zoom > 1.01 && (
+              <button
+                type="button"
+                onClick={resetZoom}
+                className={styles.zoomBtn}
+                title="Reset view (0)"
+                aria-label="Reset zoom"
+              >
+                <RotateCcw size={14} />
+              </button>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => {
@@ -332,10 +504,98 @@ export function ProtectedSlideViewer({
             <ChevronLeft size={24} />
           </button>
 
-          <div className={styles.canvasShell}>
-            <canvas ref={canvasRef} className={styles.slideCanvas} />
-            {/* Transparent interaction shield prevents right-click/save-as */}
-            <div className={styles.shieldLayer} onContextMenu={(e) => e.preventDefault()} />
+          <div
+            ref={canvasShellRef}
+            className={styles.canvasShell}
+            onTouchStart={(e) => {
+              if (e.touches.length === 2) {
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                dragRef.current = null;
+                setIsPanning(false);
+                pinchRef.current = { startDist: Math.hypot(dx, dy) || 1, startZoom: zoomRef.current };
+              }
+            }}
+            onTouchMove={(e) => {
+              if (e.touches.length === 2 && pinchRef.current) {
+                e.preventDefault();
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                const dist = Math.hypot(dx, dy) || 1;
+                const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+                const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+                const nextZoom = pinchRef.current.startZoom * (dist / pinchRef.current.startDist);
+                applyZoomAtPoint(nextZoom, midX, midY, false);
+              }
+            }}
+            onTouchEnd={(e) => {
+              if (e.touches.length < 2) {
+                pinchRef.current = null;
+              }
+            }}
+          >
+            <div
+              className={`${styles.canvasViewport} ${animateTransform ? styles.canvasViewportSmooth : ""}`}
+              style={{
+                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              }}
+            >
+              <canvas ref={canvasRef} className={styles.slideCanvas} />
+            </div>
+            {/* Transparent interaction shield prevents right-click/save-as & handles zoom/pan */}
+            <div
+              className={`${styles.shieldLayer} ${
+                zoom > 1.01
+                  ? isPanning
+                    ? styles.shieldGrabbing
+                    : styles.shieldGrab
+                  : styles.shieldZoomIn
+              }`}
+              onContextMenu={(e) => e.preventDefault()}
+              onDoubleClick={(e) => {
+                if (zoomRef.current > 1.05) {
+                  resetZoom();
+                } else {
+                  applyZoomAtPoint(2.25, e.clientX, e.clientY, true);
+                }
+              }}
+              onPointerDown={(e) => {
+                if (pinchRef.current) return;
+                if (zoomRef.current <= 1.01) return;
+                if (e.button !== 0 && e.pointerType === "mouse") return;
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                dragRef.current = {
+                  pointerId: e.pointerId,
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  originPanX: panRef.current.x,
+                  originPanY: panRef.current.y,
+                };
+                setAnimateTransform(false);
+                setIsPanning(true);
+              }}
+              onPointerMove={(e) => {
+                const drag = dragRef.current;
+                if (!drag || drag.pointerId !== e.pointerId || pinchRef.current) return;
+                const dx = e.clientX - drag.startX;
+                const dy = e.clientY - drag.startY;
+                const clamped = clampPan(drag.originPanX + dx, drag.originPanY + dy, zoomRef.current);
+                panRef.current = clamped;
+                setPan(clamped);
+              }}
+              onPointerUp={(e) => {
+                if (dragRef.current?.pointerId === e.pointerId) {
+                  dragRef.current = null;
+                  setIsPanning(false);
+                }
+              }}
+              onPointerCancel={(e) => {
+                if (dragRef.current?.pointerId === e.pointerId) {
+                  dragRef.current = null;
+                  setIsPanning(false);
+                }
+              }}
+            />
             {loadingSlide && (
               <div className={styles.loadingCover}>
                 <Loader2 size={28} style={{ animation: "spin 1s linear infinite" }} />
@@ -511,7 +771,7 @@ export function ProtectedSlideViewer({
         </div>
 
         <div className={styles.bottomMeta}>
-          <span>Use ← / → keys to study page by page</span>
+          <span>Scroll to zoom · Drag when zoomed · ← / → keys</span>
           <span className={styles.bottomCounter}>
             {String(currentSlide).padStart(2, "0")} / {String(classData.slideCount).padStart(2, "0")}
           </span>

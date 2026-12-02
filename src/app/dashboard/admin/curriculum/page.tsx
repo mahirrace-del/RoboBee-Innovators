@@ -323,10 +323,13 @@ export default function AdminCurriculumHubPage() {
                 <div>
                   <h2>
                     <BookOpen size={18} style={{ display: "inline", verticalAlign: "-3px", marginRight: 7, color: "#6b0f24" }} />
-                    {course.name} ({course.gradeBand})
+                    {course.name} · {course.levelBadge}
                   </h2>
                   <p style={{ margin: "4px 0 0", fontSize: "0.84rem", color: "#52525b" }}>
-                    {course.durationLabel} • {course.status === "live" ? "Month 1 Active" : "Track Ready (No Content Uploaded Yet)"}
+                    {course.durationLabel} •{" "}
+                    {course.status === "live"
+                      ? `${course.months.filter((m) => m.status === "live").length} of ${course.months.length} sets live`
+                      : "Track Ready (No Content Uploaded Yet)"}
                   </p>
                 </div>
                 <span className={course.status === "live" ? styles.statusSolved : styles.statusOpen}>

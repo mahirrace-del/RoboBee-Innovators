@@ -38,6 +38,7 @@ export interface CurriculumMonth {
   courseId: CourseTrackId;
   monthNumber: number;
   label: string; // e.g. 'Month 1'
+  shortTitle: string; // concise roadmap node title
   phaseTag: string; // e.g. 'Phase 1'
   title: string;
   summary: string;
@@ -49,9 +50,12 @@ export interface CurriculumMonth {
 
 export interface CourseTrack {
   id: CourseTrackId;
+  stepNumber: 1 | 2 | 3;
   name: string;
-  ageRange: string;
-  gradeBand: string;
+  levelBadge: string;
+  entryNote: string;
+  ageRange?: string;
+  gradeBand?: string;
   totalClasses: number;
   durationLabel: string;
   tagline: string;
@@ -62,10 +66,68 @@ export interface CourseTrack {
 
 export const CURRICULUM_COURSES: CourseTrack[] = [
   {
+    id: "little_makers",
+    stepNumber: 1,
+    name: "Little Makers",
+    levelBadge: "Step 1 · Starter",
+    entryNote: "Playful first steps for brand-new makers",
+    totalClasses: 12,
+    durationLabel: "3 Months • 12 Playful Labs",
+    tagline:
+      "Tactile, screen-light robotics adventures for youngest builders: safe battery circuits, cardboard automata, magnet sensors, and playful storytelling bots.",
+    accentColor: "#D97706",
+    status: "upcoming",
+    months: [
+      {
+        id: "lm-month-1",
+        courseId: "little_makers",
+        monthNumber: 1,
+        label: "Month 1",
+        shortTitle: "Circuits & Light Art",
+        phaseTag: "Phase 1 • Spark & Glow",
+        title: "Safe Circuits, Switches & Light-Up Art",
+        summary: "Pathway ready — lessons and interactive view-only slides will be published here soon.",
+        milestoneProject: "Light-Up Greeting Card & Mini Torch",
+        accentColor: "#D97706",
+        status: "upcoming",
+        classes: [],
+      },
+      {
+        id: "lm-month-2",
+        courseId: "little_makers",
+        monthNumber: 2,
+        label: "Month 2",
+        shortTitle: "Motors & Wiggle Bots",
+        phaseTag: "Phase 2 • Wiggle & Move",
+        title: "Motors, Vibration Bugs & Simple Machines",
+        summary: "Pathway ready — lessons and view-only slides coming soon.",
+        milestoneProject: "Vibro-Bristle Drawing Bot",
+        accentColor: "#0EA5E9",
+        status: "upcoming",
+        classes: [],
+      },
+      {
+        id: "lm-month-3",
+        courseId: "little_makers",
+        monthNumber: 3,
+        label: "Month 3",
+        shortTitle: "Cardboard Helper Bots",
+        phaseTag: "Phase 3 • Mini Inventors",
+        title: "Cardboard Helper Robots & Family Showcase",
+        summary: "Pathway ready — lessons and view-only slides coming soon.",
+        milestoneProject: "My First Helper Bot Showcase",
+        accentColor: "#15803D",
+        status: "upcoming",
+        classes: [],
+      },
+    ],
+  },
+  {
     id: "junior_explorers",
+    stepNumber: 2,
     name: "Junior Explorers",
-    ageRange: "Ages 8–11",
-    gradeBand: "Class 3 – Class 5",
+    levelBadge: "Step 2 · Core Foundation",
+    entryNote: "Required foundation before Senior Builders",
     totalClasses: 20,
     durationLabel: "5 Months • 20 Weekly Classes",
     tagline:
@@ -78,6 +140,7 @@ export const CURRICULUM_COURSES: CourseTrack[] = [
         courseId: "junior_explorers",
         monthNumber: 1,
         label: "Month 1",
+        shortTitle: "Circuits, Sound & Games",
         phaseTag: "Phase 1 • Foundations",
         title: "Virtual-to-Real Circuits, Inputs, Sound & Arcade Games",
         summary:
@@ -315,6 +378,7 @@ export const CURRICULUM_COURSES: CourseTrack[] = [
         courseId: "junior_explorers",
         monthNumber: 2,
         label: "Month 2",
+        shortTitle: "Sensors, Servos & Smart Bin",
         phaseTag: "Phase 2 • Analog & Sensors",
         title: "Analog Pins (A0–A5), PWM (~), Smart Sensors & Servos",
         summary:
@@ -521,6 +585,7 @@ export const CURRICULUM_COURSES: CourseTrack[] = [
         courseId: "junior_explorers",
         monthNumber: 3,
         label: "Month 3",
+        shortTitle: "3D CAD, LCD & DeskBuddy",
         phaseTag: "Phase 3 • 3D Printing & I2C",
         title: "Tinkercad 3D CAD, Lab 3D Printing, I2C LCD & DeskBuddy",
         summary:
@@ -727,6 +792,7 @@ export const CURRICULUM_COURSES: CourseTrack[] = [
         courseId: "junior_explorers",
         monthNumber: 4,
         label: "Month 4–5",
+        shortTitle: "Autonomous Rovers & C++",
         phaseTag: "Phase 4 • Mobile Robotics & Showcase",
         title: "Battery Power, L298N Motors, Autonomous Rover & Grand Showcase",
         summary:
@@ -931,63 +997,11 @@ export const CURRICULUM_COURSES: CourseTrack[] = [
     ],
   },
   {
-    id: "little_makers",
-    name: "Little Makers",
-    ageRange: "Ages 6–7",
-    gradeBand: "Class 1 – Class 2",
-    totalClasses: 12,
-    durationLabel: "3 Months • 12 Playful Labs",
-    tagline:
-      "Tactile, screen-light robotics adventures for youngest builders: safe battery circuits, cardboard automata, magnet sensors, and playful storytelling bots.",
-    accentColor: "#D97706",
-    status: "upcoming",
-    months: [
-      {
-        id: "lm-month-1",
-        courseId: "little_makers",
-        monthNumber: 1,
-        label: "Month 1",
-        phaseTag: "Phase 1 • Spark & Glow",
-        title: "Safe Circuits, Switches & Light-Up Art",
-        summary: "Pathway ready — lessons and interactive view-only slides will be published here soon.",
-        milestoneProject: "Light-Up Greeting Card & Mini Torch",
-        accentColor: "#D97706",
-        status: "upcoming",
-        classes: [],
-      },
-      {
-        id: "lm-month-2",
-        courseId: "little_makers",
-        monthNumber: 2,
-        label: "Month 2",
-        phaseTag: "Phase 2 • Wiggle & Move",
-        title: "Motors, Vibration Bugs & Simple Machines",
-        summary: "Pathway ready — lessons and view-only slides coming soon.",
-        milestoneProject: "Vibro-Bristle Drawing Bot",
-        accentColor: "#0EA5E9",
-        status: "upcoming",
-        classes: [],
-      },
-      {
-        id: "lm-month-3",
-        courseId: "little_makers",
-        monthNumber: 3,
-        label: "Month 3",
-        phaseTag: "Phase 3 • Mini Inventors",
-        title: "Cardboard Helper Robots & Family Showcase",
-        summary: "Pathway ready — lessons and view-only slides coming soon.",
-        milestoneProject: "My First Helper Bot Showcase",
-        accentColor: "#15803D",
-        status: "upcoming",
-        classes: [],
-      },
-    ],
-  },
-  {
     id: "senior_builders",
+    stepNumber: 3,
     name: "Senior Builders",
-    ageRange: "Ages 11–16",
-    gradeBand: "Class 6 – Class 10",
+    levelBadge: "Step 3 · Advanced",
+    entryNote: "After Junior Explorers — or direct entry if you know Arduino",
     totalClasses: 38,
     durationLabel: "9.5 Months • 38 Engineering Classes",
     tagline:
@@ -1000,6 +1014,7 @@ export const CURRICULUM_COURSES: CourseTrack[] = [
         courseId: "senior_builders",
         monthNumber: 1,
         label: "Month 1",
+        shortTitle: "Arduino C++ & Logic",
         phaseTag: "Phase 1 • C++ & Circuits",
         title: "Arduino C++ Syntax, Schematics & Multi-Sensor Logic",
         summary: "Pathway ready — Senior Builders slides will be published right after Junior Explorers!",
@@ -1013,6 +1028,7 @@ export const CURRICULUM_COURSES: CourseTrack[] = [
         courseId: "senior_builders",
         monthNumber: 2,
         label: "Month 2",
+        shortTitle: "PID Racing & Sumo",
         phaseTag: "Phase 2 • Competition Bots",
         title: "High-Speed Line Follower (PID) & Mega Sumo Engineering",
         summary: "Pathway ready — content uploading soon.",
@@ -1026,6 +1042,7 @@ export const CURRICULUM_COURSES: CourseTrack[] = [
         courseId: "senior_builders",
         monthNumber: 3,
         label: "Month 3",
+        shortTitle: "ESP32 Wi-Fi & IoT",
         phaseTag: "Phase 3 • ESP32 IoT",
         title: "ESP32 Wi-Fi Telemetry, Cloud Dashboards & Smart Automation",
         summary: "Pathway ready — content uploading soon.",
@@ -1091,7 +1108,7 @@ export interface RoboticsLesson {
 export const COURSE_SPACES = CURRICULUM_COURSES.map((c) => ({
   id: c.id as CourseTier,
   title: c.name,
-  subtitle: `${c.gradeBand} • ${c.ageRange}`,
+  subtitle: c.levelBadge,
   accent: c.accentColor,
 }));
 

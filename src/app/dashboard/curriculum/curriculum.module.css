@@ -6,26 +6,22 @@
   --class-red: #84243a;
   --class-red-wash: #fbf0f2;
   --class-gold: #8a6419;
-  max-width: 1160px;
+  max-width: 1180px;
   margin: 0 auto;
   padding: 8px 4px 56px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
   color: var(--class-ink);
 }
 
 .heroCard {
-  padding: 10px 2px 2px;
-}
-
-.heroLeft {
-  max-width: 680px;
+  padding: 8px 2px 0;
 }
 
 .heroEyebrow {
   display: block;
-  margin-bottom: 9px;
+  margin-bottom: 8px;
   color: var(--class-red);
   font-size: 0.7rem;
   font-weight: 800;
@@ -35,7 +31,7 @@
 .heroTitle {
   margin: 0;
   color: var(--class-ink);
-  font-size: clamp(2rem, 4vw, 2.65rem);
+  font-size: clamp(2rem, 4vw, 2.55rem);
   font-weight: 800;
   letter-spacing: -0.045em;
   line-height: 1.08;
@@ -43,48 +39,50 @@
 
 .heroDesc {
   max-width: 580px;
-  margin: 11px 0 0;
+  margin: 10px 0 0;
   color: var(--class-muted);
-  font-size: 0.98rem;
-  line-height: 1.6;
+  font-size: 0.96rem;
+  line-height: 1.55;
 }
 
-.sectionTitle {
-  margin: 0 0 10px;
-  color: #5c5148;
-  font-size: 0.84rem;
-  font-weight: 750;
-}
-
-.trackRow {
+/* 3-Step Progression Bar: Little Makers -> Junior Explorers -> Senior Builders */
+.trackProgression {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.trackStepArrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #b5a79b;
+  padding: 0 2px;
 }
 
 .trackCard {
   min-width: 0;
-  padding: 16px 18px;
+  padding: 15px 17px;
   font: inherit;
   text-align: left;
   color: var(--class-ink);
   background: var(--class-paper);
   border: 1px solid var(--class-line);
-  border-radius: 14px;
+  border-radius: 15px;
   cursor: pointer;
-  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
 }
 
 .trackCard:hover {
   border-color: #cdb8aa;
   box-shadow: 0 5px 16px rgb(44 31 25 / 6%);
+  transform: translateY(-1px);
 }
 
 .trackCard:focus-visible,
-.monthCard:focus-visible,
-.crumbBtn:focus-visible,
-.openPathBtn:focus-visible,
-.previewPathBtn:focus-visible {
+.roadmapNode:focus-visible,
+.backPathBtn:focus-visible {
   outline: 3px solid #c78d3b;
   outline-offset: 3px;
 }
@@ -92,38 +90,33 @@
 .trackCardActive {
   background: var(--class-red-wash);
   border-color: #b96b7a;
-  box-shadow: inset 3px 0 0 var(--class-red);
+  box-shadow: inset 3px 0 0 var(--class-red), 0 6px 18px rgb(132 36 58 / 8%);
 }
 
 .trackTop {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
+  gap: 8px;
+  margin-bottom: 7px;
 }
 
-.trackName {
-  font-size: 0.98rem;
+.levelBadge {
+  color: var(--class-red);
+  font-size: 0.7rem;
   font-weight: 800;
-  letter-spacing: -0.015em;
-}
-
-.trackMeta {
-  color: var(--class-muted);
-  font-size: 0.8rem;
-  font-weight: 550;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .badgeLive,
 .badgeUpcoming {
   display: inline-flex;
   align-items: center;
-  width: fit-content;
-  min-height: 25px;
-  padding: 4px 9px;
+  min-height: 22px;
+  padding: 2px 9px;
   border-radius: 999px;
-  font-size: 0.7rem;
+  font-size: 0.69rem;
   font-weight: 750;
   white-space: nowrap;
 }
@@ -138,403 +131,315 @@
   background: #f1eee8;
 }
 
-.pathBreadcrumb {
-  display: flex;
-  align-items: center;
-  min-height: 34px;
-  margin-top: 2px;
-  padding-top: 16px;
-  border-top: 1px solid var(--class-line);
-}
-
-.crumbTrail {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  color: #a49a91;
-  font-size: 0.82rem;
-}
-
-.crumbBtn {
-  min-height: 36px;
-  padding: 4px 8px 4px 0;
-  color: var(--class-red);
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-  font: inherit;
-  font-weight: 750;
-}
-
-.crumbCurrent {
-  color: var(--class-muted);
-  font-weight: 650;
-}
-
-.pathwayTimeline {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.monthNodeRow {
-  display: grid;
-  grid-template-columns: 38px minmax(0, 1fr);
-  align-items: start;
-  gap: 13px;
-}
-
-.nodeCircle {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  margin-top: 18px;
-  border-radius: 50%;
-  color: var(--class-red);
-  background: var(--class-red-wash);
-  border: 1px solid #ead0d5;
-  font-size: 0.72rem;
+.trackName {
+  font-size: 1.04rem;
   font-weight: 800;
-  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--class-ink);
 }
 
-.nodeCircleLive {
-  color: var(--class-red);
-  background: #f5e4e8;
-  border-color: #d9aeb8;
-}
-
-.nodeCircleUpcoming {
-  color: #746a60;
-  background: #f2eee8;
-  border-color: var(--class-line);
-}
-
-.monthCard,
-.classCard {
-  min-width: 0;
-  padding: 21px 23px;
-  border: 1px solid var(--class-line);
-  border-radius: 16px;
-  background: var(--class-paper);
-}
-
-.monthCard {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  cursor: pointer;
-  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
-}
-
-.monthCard:hover {
-  border-color: #cdb8aa;
-  box-shadow: 0 8px 24px rgb(44 31 25 / 7%);
-  transform: translateY(-1px);
-}
-
-.monthCardUpcoming {
-  background: #fcfaf6;
-}
-
-.monthBody {
-  flex: 1;
-  min-width: 0;
-}
-
-.monthPills {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.milestonePill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--class-gold);
-  font-size: 0.76rem;
-  font-weight: 700;
+.trackNote {
+  margin-top: 5px;
+  color: var(--class-muted);
+  font-size: 0.78rem;
+  font-weight: 550;
   line-height: 1.4;
 }
 
-.monthTitle {
-  margin: 0;
-  color: var(--class-ink);
-  font-size: clamp(1.1rem, 2vw, 1.34rem);
-  font-weight: 800;
-  letter-spacing: -0.025em;
-  line-height: 1.3;
-}
-
-.monthSummary {
-  margin: 8px 0 0;
-  color: var(--class-muted);
-  font-size: 0.88rem;
-  line-height: 1.6;
-}
-
-.monthActionCol {
+/* Path Navigation Bar */
+.pathBar {
   display: flex;
-  flex-shrink: 0;
   align-items: center;
+  min-height: 36px;
+  padding-top: 14px;
+  border-top: 1px solid var(--class-line);
 }
 
-.openPathBtn,
-.previewPathBtn {
+.pathBarActive {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  width: 100%;
+}
+
+.backPathBtn {
   display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid #d9b6be;
+  background: var(--class-red-wash);
+  color: var(--class-red);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 750;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.backPathBtn:hover {
+  background: #f6e1e6;
+  border-color: #c28794;
+}
+
+.currentStopPill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #fff4d9;
+  border: 1px solid #eed291;
+  color: #78350f;
+  font-size: 0.8rem;
+  font-weight: 750;
+}
+
+.stageHint {
+  color: var(--class-muted);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+/* Winding Roadmap Stage */
+.roadmapStage {
+  background: #fffcf7;
+  border: 1px solid var(--class-line);
+  border-radius: 22px;
+  padding: 36px 24px 38px;
+  box-shadow: 0 10px 30px rgb(41 36 33 / 4%);
+  overflow-x: auto;
+}
+
+.roadmapFlow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  min-width: min-content;
+  margin: 0 auto;
+}
+
+.nodeSlot {
+  flex: 1 1 0;
+  min-width: 148px;
+  max-width: 196px;
+  display: flex;
+  justify-content: center;
+}
+
+.nodeSlotLower {
+  padding-top: 62px;
+}
+
+.nodeSlotUpper {
+  padding-top: 0;
+}
+
+.roadmapNode {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: transform 180ms ease;
+}
+
+.roadmapNode:disabled {
+  cursor: default;
+}
+
+.roadmapNode:not(:disabled):hover {
+  transform: translateY(-5px);
+}
+
+.pinWrap {
+  position: relative;
+  z-index: 2;
+  margin-bottom: -14px;
+  transition: transform 180ms ease;
+}
+
+.roadmapNode:not(:disabled):hover .pinWrap {
+  transform: scale(1.07);
+}
+
+.pinSvg {
+  display: block;
+  filter: drop-shadow(0 4px 8px rgba(41, 36, 33, 0.12));
+}
+
+.pinCheckBadge,
+.pinStarBadge {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 0 15px;
-  border-radius: 10px;
-  font-size: 0.83rem;
-  font-weight: 750;
-  text-decoration: none;
-  white-space: nowrap;
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
 }
 
-.openPathBtn {
-  color: white;
-  background: var(--class-red);
-  border: 1px solid var(--class-red);
-  cursor: pointer;
-  transition: background-color 150ms ease, box-shadow 150ms ease;
+.pinCheckBadge {
+  background: #15803d;
 }
 
-.openPathBtn:hover {
-  background: #681a2d;
-  box-shadow: 0 4px 12px rgb(132 36 58 / 20%);
+.pinStarBadge {
+  background: #d97706;
 }
 
-.previewPathBtn {
-  color: #796f65;
-  background: #f2eee8;
-  border: 1px solid #e6dfd5;
-}
-
-button.previewPathBtn:disabled {
-  cursor: not-allowed;
-  opacity: 0.82;
-}
-
-.classCard {
-  padding: 20px 22px;
-  transition: border-color 150ms ease, box-shadow 150ms ease;
-}
-
-.classCardLive:hover {
-  border-color: #d2c2b7;
-  box-shadow: 0 6px 20px rgb(44 31 25 / 5%);
-}
-
-.classCardProject {
-  border-color: #ddc79d;
-  background: #fffdf8;
-}
-
-.classHeaderRow {
+.nodeBox {
+  width: 100%;
+  min-height: 92px;
+  padding: 22px 14px 16px;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 1.5px solid #edd4da;
+  box-shadow: 0 8px 22px rgb(41 36 33 / 6%);
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-}
-
-.classCodeRow {
-  display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.classCodeChip,
-.projectDayChip {
-  display: inline-flex;
-  align-items: center;
+  justify-content: center;
   gap: 5px;
-  min-height: 24px;
-  padding: 3px 8px;
-  border-radius: 6px;
-  font-size: 0.69rem;
-  font-weight: 750;
+  text-align: center;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
 }
 
-.classCodeChip {
-  color: #675b50;
-  background: #f2eee8;
-  letter-spacing: 0.035em;
+.roadmapNodeGold .nodeBox {
+  border-color: #f3dcab;
 }
 
-.projectDayChip {
-  color: #795719;
-  background: #f7edd8;
+.roadmapNodeMuted .nodeBox {
+  background: #fbf9f5;
+  border-color: var(--class-line);
+  box-shadow: 0 4px 12px rgb(41 36 33 / 3%);
 }
 
-.classTitle {
-  margin: 0;
+.roadmapNodeMaroon:not(:disabled):hover .nodeBox {
+  border-color: #b96b7a;
+  box-shadow: 0 12px 28px rgb(132 36 58 / 13%);
+}
+
+.roadmapNodeGold:not(:disabled):hover .nodeBox {
+  border-color: #e4ac38;
+  box-shadow: 0 12px 28px rgb(217 119 6 / 14%);
+}
+
+.nodeTitle {
   color: var(--class-ink);
-  font-size: 1.05rem;
+  font-size: 0.92rem;
   font-weight: 800;
-  letter-spacing: -0.02em;
-  line-height: 1.35;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
 }
 
-.classSub {
-  margin: 6px 0 0;
+.roadmapNodeMuted .nodeTitle {
   color: var(--class-muted);
-  font-size: 0.82rem;
-  line-height: 1.55;
 }
 
-.topicsGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 16px;
+.nodeSoon {
+  font-size: 0.68rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #8c8277;
 }
 
-.topicItem {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 10px 11px;
-  color: #514a43;
-  background: #faf8f4;
-  border: 1px solid #eee8df;
-  border-radius: 9px;
-  font-size: 0.78rem;
-  font-weight: 550;
-  line-height: 1.45;
-}
-
-.topicDot {
-  width: 6px;
-  height: 6px;
-  margin-top: 5px;
+.connectorDesktop {
   flex: 0 0 auto;
-  border-radius: 50%;
-  background: #a64d5e;
-}
-
-.classFooterRow {
+  padding-top: 28px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px 18px;
-  margin-top: 16px;
-  padding-top: 13px;
-  border-top: 1px solid #eee8df;
+  justify-content: center;
 }
 
-.upcomingNotice {
+.connectorMobile {
+  display: none;
+}
+
+.emptyStage {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 16px 18px;
-  color: #695b4c;
-  background: #f8f5ef;
-  border: 1px solid var(--class-line);
-  border-radius: 12px;
-  font-size: 0.86rem;
-  line-height: 1.5;
+  justify-content: center;
+  gap: 14px;
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--class-muted);
+  font-size: 0.92rem;
 }
 
-@media (max-width: 860px) {
-  .trackRow {
+.emptyStage p {
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  .trackProgression {
     grid-template-columns: 1fr;
+    gap: 8px;
   }
 
-  .trackCard {
-    padding: 14px 16px;
-  }
-
-  .monthCard {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 16px;
-    padding: 18px;
-  }
-
-  .monthActionCol {
-    width: 100%;
-  }
-
-  .monthActionCol > * {
-    width: 100%;
-  }
-
-  .classHeaderRow {
-    flex-direction: column;
-  }
-
-  .classHeaderRow > button {
-    align-self: flex-start;
+  .trackStepArrow {
+    transform: rotate(90deg);
+    padding: 0;
   }
 }
 
-@media (max-width: 580px) {
-  .page {
-    gap: 18px;
-    padding: 2px 0 84px;
+@media (max-width: 760px) {
+  .roadmapStage {
+    padding: 24px 16px 26px;
   }
 
-  .heroCard {
-    padding-top: 6px;
-  }
-
-  .heroDesc {
-    font-size: 0.9rem;
-  }
-
-  .monthNodeRow {
-    grid-template-columns: 29px minmax(0, 1fr);
-    gap: 9px;
-  }
-
-  .nodeCircle {
-    width: 28px;
-    height: 28px;
-    margin-top: 14px;
-    font-size: 0.66rem;
-  }
-
-  .monthCard,
-  .classCard {
-    padding: 15px;
-    border-radius: 13px;
-  }
-
-  .topicsGrid {
-    grid-template-columns: 1fr;
-    gap: 7px;
-  }
-
-  .classCodeRow {
+  .roadmapFlow {
+    flex-direction: column;
+    align-items: center;
     gap: 6px;
+    min-width: 0;
+    width: 100%;
   }
 
-  .classFooterRow {
-    align-items: flex-start;
-    flex-direction: column;
+  .nodeSlot {
+    width: 100%;
+    max-width: 300px;
+    min-width: 0;
+    flex: none;
   }
 
+  .nodeSlotLower,
+  .nodeSlotUpper {
+    padding-top: 0;
+  }
+
+  .connectorDesktop {
+    display: none;
+  }
+
+  .connectorMobile {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .trackCard,
-  .monthCard,
-  .openPathBtn,
-  .classCard {
+  .roadmapNode,
+  .pinWrap,
+  .nodeBox,
+  .backPathBtn {
     transition: none;
     transform: none;
   }
