@@ -22,6 +22,7 @@ import {
 import { generateProcurementPDF, ProcurementItem } from "@/lib/procurementPdf";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useAuth } from "@/context/AuthContext";
 
 interface ChatMessage {
   id: string;
@@ -34,6 +35,7 @@ interface ChatMessage {
 }
 
 export function AICopilotDrawer() {
+  const { role } = useAuth();
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -141,63 +143,22 @@ export function AICopilotDrawer() {
     { label: "📋 Assign Sprint Task", prompt: "Assign a high priority task: 'FIRSO Robo Soccer Chassis Assembly' with deadline 2026-11-12" },
   ];
 
+  if (role !== "admin") {
+    return null;
+  }
+
   return (
     <>
-      {/* Floating Trigger Button */}
+      {/* Compact Icon-Only Admin Trigger (Never overlaps content or member views) */}
       {!isOpen && (
         <button
           type="button"
           onClick={() => setIsOpen(true)}
-          style={{
-            position: "fixed",
-            bottom: "5rem",
-            right: "1.5rem",
-            zIndex: 9998,
-            display: "flex",
-            alignItems: "center",
-            gap: "0.6rem",
-            background: "linear-gradient(135deg, #581c87 0%, #1e1b4b 100%)",
-            color: "#fff",
-            padding: "0.75rem 1.15rem",
-            borderRadius: "9999px",
-            boxShadow: "0 10px 25px -3px rgba(88, 28, 135, 0.4), 0 4px 6px -4px rgba(0, 0, 0, 0.1)",
-            border: "2px solid rgba(245, 158, 11, 0.5)",
-            cursor: "pointer",
-            fontWeight: 700,
-            fontSize: "0.85rem",
-            transition: "all 0.2s ease-in-out",
-          }}
-          onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.05)")}
-          onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1.0)")}
+          className="robobee-ai-fab"
+          title="AI Website Operator (Admin Only)"
           aria-label="Open RoboBee AI Website Operator"
         >
-          <span
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              width: "28px",
-              height: "28px",
-              borderRadius: "50%",
-              background: "#f59e0b",
-              color: "#1e1b4b",
-            }}
-          >
-            <Sparkles size={16} />
-          </span>
-          <span>AI Website Operator</span>
-          <span
-            style={{
-              fontSize: "0.65rem",
-              background: "rgba(245, 158, 11, 0.2)",
-              color: "#fde68a",
-              padding: "0.15rem 0.45rem",
-              borderRadius: "999px",
-              border: "1px solid rgba(245, 158, 11, 0.4)",
-            }}
-          >
-            Live
-          </span>
+          <Sparkles size={18} />
         </button>
       )}
 
@@ -559,8 +520,40 @@ export function AICopilotDrawer() {
         </div>
       )}
 
-      {/* Global CSS for spinner animation */}
+      {/* Global CSS for compact AI trigger & spinner animation */}
       <style jsx global>{`
+        .robobee-ai-fab {
+          position: fixed;
+          bottom: 1.15rem;
+          right: 1rem;
+          z-index: 950;
+          width: 42px;
+          height: 42px;
+          border-radius: 50%;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          background: linear-gradient(135deg, #6b0f24 0%, #3b0764 100%);
+          color: #fbbf24;
+          border: 1.5px solid rgba(245, 158, 11, 0.72);
+          box-shadow: 0 6px 18px rgba(41, 36, 33, 0.26);
+          cursor: pointer;
+          opacity: 0.88;
+          transition: transform 0.16s ease, opacity 0.16s ease, box-shadow 0.16s ease;
+        }
+        .robobee-ai-fab:hover {
+          transform: scale(1.07);
+          opacity: 1;
+          box-shadow: 0 8px 22px rgba(107, 15, 36, 0.36);
+        }
+        @media (max-width: 768px) {
+          .robobee-ai-fab {
+            bottom: 4.85rem;
+            right: 0.85rem;
+            width: 38px;
+            height: 38px;
+          }
+        }
         @keyframes spin {
           from {
             transform: rotate(0deg);

@@ -155,7 +155,7 @@ export default function AttendancePage() {
         <div className={styles.statCard}>
           <span className={styles.statLabel}>Academy Scope</span>
           <span className={styles.statValue}>
-            {progression.completedSessions.length} / 36
+            {progression.completedSessions.length} / {ALL_ROBOTICS_LESSONS.length}
           </span>
           <span className={styles.statSub}>
             Classes conducted across 4 Engineering Tracks

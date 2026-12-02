@@ -2,7 +2,7 @@
 
 import { Fragment, Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, ArrowRight, Check, Star } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Lock, Star } from "lucide-react";
 import {
   CURRICULUM_COURSES,
   CourseTrackId,
@@ -10,6 +10,10 @@ import {
   CurriculumMonth,
   getClassById,
 } from "@/lib/curriculumData";
+import {
+  getMemberAllowedCourses,
+  subscribeUnlockedClasses,
+} from "@/lib/curriculumAccess";
 import { subscribeCurriculumProgress } from "@/lib/curriculumQuestions";
 import { ProtectedSlideViewer } from "@/components/curriculum/ProtectedSlideViewer";
 import { useAuth } from "@/context/AuthContext";
@@ -22,11 +26,13 @@ function TeardropPin({
   tone,
   isProjectDay,
   isCompleted,
+  isLocked,
 }: {
   label: string;
   tone: PinTone;
   isProjectDay?: boolean;
   isCompleted?: boolean;
+  isLocked?: boolean;
 }) {
   const fillColor =
     tone === "maroon" ? "#9e2a45" : tone === "gold" ? "#f59e0b" : "#c5bdb3";
@@ -51,26 +57,45 @@ function TeardropPin({
           fill={fillColor}
         />
         <circle cx="25" cy="22" r="13.5" fill="#FFFFFF" stroke={ringColor} strokeWidth="2.5" />
-        <text
-          x="25"
-          y="26.5"
-          textAnchor="middle"
-          fill={numColor}
-          fontSize="13.5"
-          fontWeight="800"
-          fontFamily="inherit"
-        >
-          {label}
-        </text>
+        {!isLocked && (
+          <text
+            x="25"
+            y="26.5"
+            textAnchor="middle"
+            fill={numColor}
+            fontSize="13.5"
+            fontWeight="800"
+            fontFamily="inherit"
+          >
+            {label}
+          </text>
+        )}
       </svg>
 
-      {isCompleted && (
+      {isLocked && (
+        <span
+          style={{
+            position: "absolute",
+            top: 14,
+            left: "50%",
+            transform: "translateX(-50%)",
+            color: "#70675f",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Lock size={13} strokeWidth={2.4} />
+        </span>
+      )}
+
+      {!isLocked && isCompleted && (
         <span className={styles.pinCheckBadge} title="All slides viewed">
           <Check size={10} strokeWidth={3} />
         </span>
       )}
 
-      {!isCompleted && isProjectDay && (
+      {!isLocked && !isCompleted && isProjectDay && (
         <span className={styles.pinStarBadge} title="Project Day">
           <Star size={10} fill="#ffffff" strokeWidth={2} />
         </span>
@@ -145,7 +170,8 @@ function WindingArrow({ direction, active }: { direction: "up" | "down"; active:
 }
 
 function MemberCurriculumPathwayInner() {
-  const { user } = useAuth();
+  const { user, userData, role } = useAuth();
+  const isAdmin = role === "admin";
   const searchParams = useSearchParams();
 
   const [selectedCourseId, setSelectedCourseId] = useState<CourseTrackId>("junior_explorers");
@@ -153,6 +179,12 @@ function MemberCurriculumPathwayInner() {
   const [activeClass, setActiveClass] = useState<CurriculumClass | null>(null);
   const [initialSlideNum, setInitialSlideNum] = useState<number>(1);
   const [viewedByClass, setViewedByClass] = useState<Record<string, number[]>>({});
+  const [unlockedClassIds, setUnlockedClassIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    const unsub = subscribeUnlockedClasses((ids) => setUnlockedClassIds(ids));
+    return () => unsub();
+  }, []);
 
   useEffect(() => {
     if (!user?.uid) return;
@@ -160,31 +192,58 @@ function MemberCurriculumPathwayInner() {
     return () => unsub();
   }, [user?.uid]);
 
-  // Support deep links like /dashboard/curriculum?class=je-m1-c03&slide=7
+  const unlockedSet = useMemo(() => new Set(unlockedClassIds), [unlockedClassIds]);
+
+  const allowedCourses = useMemo(
+    () => getMemberAllowedCourses(userData, role),
+    [userData, role]
+  );
+
+  // Auto-select the member's first unlocked live course if the default track is locked for them
+  useEffect(() => {
+    if (isAdmin || allowedCourses.length === 0) return;
+    if (!allowedCourses.includes(selectedCourseId)) {
+      const firstAccessible = CURRICULUM_COURSES.find(
+        (c) => allowedCourses.includes(c.id) && c.status === "live"
+      ) || CURRICULUM_COURSES.find((c) => allowedCourses.includes(c.id));
+      if (firstAccessible) {
+        setSelectedCourseId(firstAccessible.id);
+        setSelectedMonthNumber(null);
+      }
+    }
+  }, [isAdmin, allowedCourses, selectedCourseId]);
+
+  // Support deep links like /dashboard/curriculum?class=je-m1-c03&slide=7 (only if authorized & unlocked)
   useEffect(() => {
     const clsParam = searchParams.get("class") || searchParams.get("lesson");
     const slideParam = Number(searchParams.get("slide") || "1");
     if (!clsParam) return;
     const found = getClassById(clsParam);
     if (found) {
+      const courseAllowed = isAdmin || allowedCourses.includes(found.courseId);
+      const classUnlocked = isAdmin || unlockedSet.has(found.id);
       setSelectedCourseId(found.courseId);
-      setSelectedMonthNumber(found.monthNumber);
-      if (found.status === "live" && found.slideCount > 0) {
-        setInitialSlideNum(Number.isFinite(slideParam) && slideParam >= 1 ? slideParam : 1);
-        setActiveClass(found);
+      if (courseAllowed) {
+        setSelectedMonthNumber(found.monthNumber);
+        if (found.status === "live" && found.slideCount > 0 && classUnlocked) {
+          setInitialSlideNum(Number.isFinite(slideParam) && slideParam >= 1 ? slideParam : 1);
+          setActiveClass(found);
+        }
       }
     }
-  }, [searchParams]);
+  }, [searchParams, isAdmin, allowedCourses, unlockedSet]);
 
   const currentCourse = useMemo(
     () => CURRICULUM_COURSES.find((c) => c.id === selectedCourseId) || CURRICULUM_COURSES[1],
     [selectedCourseId]
   );
 
+  const isCurrentCourseAllowed = isAdmin || allowedCourses.includes(currentCourse.id);
+
   const selectedMonth: CurriculumMonth | null = useMemo(() => {
-    if (selectedMonthNumber === null) return null;
+    if (selectedMonthNumber === null || !isCurrentCourseAllowed) return null;
     return currentCourse.months.find((m) => m.monthNumber === selectedMonthNumber) || null;
-  }, [currentCourse, selectedMonthNumber]);
+  }, [currentCourse, selectedMonthNumber, isCurrentCourseAllowed]);
 
   const handleSelectCourse = (courseId: CourseTrackId) => {
     setSelectedCourseId(courseId);
@@ -193,6 +252,9 @@ function MemberCurriculumPathwayInner() {
 
   const openClassSlides = (cls: CurriculumClass, slideNum = 1) => {
     if (cls.status !== "live" || cls.slideCount === 0) return;
+    if (!isAdmin && (!allowedCourses.includes(cls.courseId) || !unlockedSet.has(cls.id))) {
+      return;
+    }
     setInitialSlideNum(slideNum);
     setActiveClass(cls);
   };
@@ -204,7 +266,7 @@ function MemberCurriculumPathwayInner() {
         <span className={styles.heroEyebrow}>LEARNING ROADMAP</span>
         <h1 className={styles.heroTitle}>Classes</h1>
         <p className={styles.heroDesc}>
-          Pick your track, follow the path, and click any class to open the slides.
+          Pick your track, follow the unlocked path, and click any open class to study the slides.
         </p>
       </section>
 
@@ -214,6 +276,8 @@ function MemberCurriculumPathwayInner() {
           {CURRICULUM_COURSES.map((course, idx) => {
             const isSelected = course.id === currentCourse.id;
             const isLive = course.status === "live";
+            const hasAccess = isAdmin || allowedCourses.includes(course.id);
+
             return (
               <Fragment key={course.id}>
                 <button
@@ -224,9 +288,16 @@ function MemberCurriculumPathwayInner() {
                 >
                   <div className={styles.trackTop}>
                     <span className={styles.levelBadge}>{course.levelBadge}</span>
-                    <span className={isLive ? styles.badgeLive : styles.badgeUpcoming}>
-                      {isLive ? "Live" : "Soon"}
-                    </span>
+                    {!isLive ? (
+                      <span className={styles.badgeUpcoming}>Soon</span>
+                    ) : hasAccess ? (
+                      <span className={styles.badgeLive}>{isAdmin ? "Live" : "Unlocked"}</span>
+                    ) : (
+                      <span className={styles.badgeLocked}>
+                        <Lock size={11} />
+                        <span>Locked</span>
+                      </span>
+                    )}
                   </div>
                   <div className={styles.trackName}>{course.name}</div>
                   <div className={styles.trackNote}>{course.entryNote}</div>
@@ -260,63 +331,104 @@ function MemberCurriculumPathwayInner() {
               {String(selectedMonth.monthNumber).padStart(2, "0")} · {selectedMonth.shortTitle}
             </span>
 
-            <span className={styles.stageHint}>Click any class stop to open slides</span>
+            <span className={styles.stageHint}>
+              {isAdmin
+                ? "Admin view: click any class stop to preview slides"
+                : "Click an unlocked class stop to open slides"}
+            </span>
           </div>
         ) : (
           <span className={styles.stageHint}>
-            Select a stop on the {currentCourse.name} path
+            {isCurrentCourseAllowed
+              ? `Select a stop on the ${currentCourse.name} path`
+              : `${currentCourse.name} is currently locked for your account`}
           </span>
         )}
       </nav>
 
       {/* =================================================================== */}
-      {/* LEVEL 1: WINDING COURSE-SET ROADMAP                                 */}
+      {/* LEVEL 1: WINDING COURSE-SET ROADMAP (OR LOCKED COURSE GATE)         */}
       {/* =================================================================== */}
       {!selectedMonth && (
         <section className={styles.roadmapStage} aria-label="Course sets roadmap">
-          <div className={styles.roadmapFlow}>
-            {currentCourse.months.map((month, idx) => {
-              const isLive = month.status === "live";
-              const isLower = idx % 2 === 0;
-              const tone: PinTone = !isLive ? "muted" : isLower ? "maroon" : "gold";
-              const numLabel = String(month.monthNumber).padStart(2, "0");
+          {!isCurrentCourseAllowed && currentCourse.status === "live" ? (
+            <div className={styles.emptyStage}>
+              <div className={styles.lockedGateIcon}>
+                <Lock size={22} />
+              </div>
+              <p>
+                <strong>{currentCourse.name}</strong> is locked for your account. Your RoboBee
+                instructor will grant course access when you enroll in this track.
+              </p>
+            </div>
+          ) : (
+            <div className={styles.roadmapFlow}>
+              {currentCourse.months.map((month, idx) => {
+                const isLive = month.status === "live";
+                const unlockedInMonth = month.classes.filter(
+                  (c) => c.status === "live" && unlockedSet.has(c.id)
+                ).length;
+                const canEnterMonth = isAdmin
+                  ? true
+                  : isCurrentCourseAllowed && isLive && unlockedInMonth > 0;
+                const isLower = idx % 2 === 0;
+                const tone: PinTone = !isLive || !canEnterMonth
+                  ? "muted"
+                  : isLower
+                  ? "maroon"
+                  : "gold";
+                const numLabel = String(month.monthNumber).padStart(2, "0");
 
-              return (
-                <Fragment key={month.id}>
-                  <div
-                    className={`${styles.nodeSlot} ${
-                      isLower ? styles.nodeSlotLower : styles.nodeSlotUpper
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setSelectedMonthNumber(month.monthNumber)}
-                      className={`${styles.roadmapNode} ${
-                        tone === "maroon"
-                          ? styles.roadmapNodeMaroon
-                          : tone === "gold"
-                          ? styles.roadmapNodeGold
-                          : styles.roadmapNodeMuted
+                return (
+                  <Fragment key={month.id}>
+                    <div
+                      className={`${styles.nodeSlot} ${
+                        isLower ? styles.nodeSlotLower : styles.nodeSlotUpper
                       }`}
                     >
-                      <TeardropPin label={numLabel} tone={tone} />
-                      <div className={styles.nodeBox}>
-                        <span className={styles.nodeTitle}>{month.shortTitle}</span>
-                        {!isLive && <span className={styles.nodeSoon}>Soon</span>}
-                      </div>
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        disabled={!canEnterMonth}
+                        onClick={() => setSelectedMonthNumber(month.monthNumber)}
+                        className={`${styles.roadmapNode} ${
+                          tone === "maroon"
+                            ? styles.roadmapNodeMaroon
+                            : tone === "gold"
+                            ? styles.roadmapNodeGold
+                            : styles.roadmapNodeMuted
+                        }`}
+                      >
+                        <TeardropPin
+                          label={numLabel}
+                          tone={tone}
+                          isLocked={isLive && !canEnterMonth}
+                        />
+                        <div className={styles.nodeBox}>
+                          <span className={styles.nodeTitle}>{month.shortTitle}</span>
+                          {!isLive ? (
+                            <span className={styles.nodeSoon}>Soon</span>
+                          ) : !canEnterMonth ? (
+                            <span className={styles.nodeSoon}>Locked</span>
+                          ) : isAdmin && month.classes.length > 0 ? (
+                            <span className={styles.nodeSoon}>
+                              {unlockedInMonth}/{month.classes.length} Open
+                            </span>
+                          ) : null}
+                        </div>
+                      </button>
+                    </div>
 
-                  {idx < currentCourse.months.length - 1 && (
-                    <WindingArrow
-                      direction={isLower ? "up" : "down"}
-                      active={isLive || currentCourse.months[idx + 1].status === "live"}
-                    />
-                  )}
-                </Fragment>
-              );
-            })}
-          </div>
+                    {idx < currentCourse.months.length - 1 && (
+                      <WindingArrow
+                        direction={isLower ? "up" : "down"}
+                        active={canEnterMonth}
+                      />
+                    )}
+                  </Fragment>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
@@ -343,12 +455,14 @@ function MemberCurriculumPathwayInner() {
           ) : (
             <div className={styles.roadmapFlow}>
               {selectedMonth.classes.map((cls, idx) => {
-                const isLive = cls.status === "live" && cls.slideCount > 0;
+                const isPublished = cls.status === "live" && cls.slideCount > 0;
+                const isUnlockedForMember = unlockedSet.has(cls.id);
+                const canOpen = isPublished && (isAdmin || isUnlockedForMember);
                 const isLower = idx % 2 === 0;
-                const tone: PinTone = !isLive ? "muted" : isLower ? "maroon" : "gold";
+                const tone: PinTone = !canOpen ? "muted" : isLower ? "maroon" : "gold";
                 const numLabel = String(cls.classNumber).padStart(2, "0");
                 const viewedCount = (viewedByClass[cls.id] || []).length;
-                const isCompleted = isLive && viewedCount >= cls.slideCount;
+                const isCompleted = canOpen && viewedCount >= cls.slideCount;
 
                 return (
                   <Fragment key={cls.id}>
@@ -359,7 +473,7 @@ function MemberCurriculumPathwayInner() {
                     >
                       <button
                         type="button"
-                        disabled={!isLive}
+                        disabled={!canOpen}
                         onClick={() => openClassSlides(cls, 1)}
                         className={`${styles.roadmapNode} ${
                           tone === "maroon"
@@ -374,19 +488,23 @@ function MemberCurriculumPathwayInner() {
                           tone={tone}
                           isProjectDay={cls.isProjectDay}
                           isCompleted={isCompleted}
+                          isLocked={isPublished && !canOpen}
                         />
                         <div className={styles.nodeBox}>
                           <span className={styles.nodeTitle}>{cls.shortTitle}</span>
-                          {!isLive && <span className={styles.nodeSoon}>Soon</span>}
+                          {!isPublished ? (
+                            <span className={styles.nodeSoon}>Soon</span>
+                          ) : !canOpen ? (
+                            <span className={styles.nodeSoon}>Locked</span>
+                          ) : isAdmin && !isUnlockedForMember ? (
+                            <span className={styles.nodeSoon}>Locked for Students</span>
+                          ) : null}
                         </div>
                       </button>
                     </div>
 
                     {idx < selectedMonth.classes.length - 1 && (
-                      <WindingArrow
-                        direction={isLower ? "up" : "down"}
-                        active={isLive}
-                      />
+                      <WindingArrow direction={isLower ? "up" : "down"} active={canOpen} />
                     )}
                   </Fragment>
                 );

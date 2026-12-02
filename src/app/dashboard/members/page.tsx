@@ -1,18 +1,50 @@
 "use client";
 
 import { useAuth } from "@/context/AuthContext";
-import { db } from "@/lib/firebase";
-import { collection, onSnapshot, doc, updateDoc, deleteDoc, query, orderBy } from "firebase/firestore";
-import { useEffect, useState } from "react";
+import { createMemberAuthAccount, db } from "@/lib/firebase";
+import {
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+} from "firebase/firestore";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import styles from "./members.module.css";
-import { Shield, User as UserIcon, Trash2, Mail, Phone, Users, UserPlus, Check, X, Clock } from "lucide-react";
-import { 
-  PERMISSION_LIST, 
-  ROLE_PRESETS, 
-  getUserRoleBadge, 
-  PermissionKey 
+import {
+  BookOpen,
+  Check,
+  Copy,
+  KeyRound,
+  UserPlus,
+  Users,
+} from "lucide-react";
+import {
+  PERMISSION_LIST,
+  ROLE_PRESETS,
+  getUserRoleBadge,
 } from "@/lib/permissions";
+import { CURRICULUM_COURSES, CourseTrackId } from "@/lib/curriculumData";
+import { CLASS_LEVEL_OPTIONS, GENDER_OPTIONS } from "@/lib/memberOptions";
+
+interface MergedRecruitmentApp {
+  key: string;
+  recruitmentId?: string;
+  userId?: string;
+  name: string;
+  email: string;
+  phone: string;
+  gender?: string;
+  classLevel?: string;
+  institution?: string;
+  department?: string;
+  skills?: string;
+  reason?: string;
+  status: "pending" | "approved" | "rejected";
+  submittedAt?: string;
+}
 
 export default function MembersDashboard() {
   const { role, canManage, user: currentUser } = useAuth();
@@ -23,14 +55,39 @@ export default function MembersDashboard() {
   const [recruitmentApps, setRecruitmentApps] = useState<any[]>([]);
   const [recruitmentFilter, setRecruitmentFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [appCoursesMap, setAppCoursesMap] = useState<Record<string, CourseTrackId[]>>({});
 
-  // Role Assignment Modal State
+  // Role & Course Access Modal State
   const [editingMember, setEditingMember] = useState<any | null>(null);
   const [selectedPreset, setSelectedPreset] = useState<string>("member");
   const [selectedPermissions, setSelectedPermissions] = useState<string[]>([]);
+  const [selectedCourses, setSelectedCourses] = useState<CourseTrackId[]>([]);
   const [customRoleTitle, setCustomRoleTitle] = useState<string>("");
   const [selectedStatus, setSelectedStatus] = useState<string>("member");
   const [isSavingRole, setIsSavingRole] = useState(false);
+
+  // Direct Admin Member Provisioning Modal State
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [createForm, setCreateForm] = useState({
+    name: "",
+    email: "",
+    password: "",
+    phone: "",
+    gender: "Male",
+    classLevel: "Class 5",
+    institution: "",
+    role: "member" as "member" | "admin",
+    allowedCourses: ["junior_explorers"] as CourseTrackId[],
+  });
+  const [createBusy, setCreateBusy] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const [createdCredentials, setCreatedCredentials] = useState<{
+    memberCode: string;
+    name: string;
+    email: string;
+    password: string;
+  } | null>(null);
+  const [copiedCreds, setCopiedCreds] = useState(false);
 
   // Sync tab from URL query if opened with ?tab=recruitment
   useEffect(() => {
@@ -44,21 +101,29 @@ export default function MembersDashboard() {
 
   useEffect(() => {
     if (!canAccess) return;
-    
-    // Listen to all users in the system
+
     const unsubUsers = onSnapshot(
       collection(db, "users"),
       (snapshot) => {
         if (!snapshot.empty) {
-          const allUsers: any[] = snapshot.docs.map(doc => ({ id: doc.id, ...(doc.data() as any) }));
-          // Ensure Team Leader Mahir is always listed in members
-          if (!allUsers.some(u => (u.email || "").toLowerCase() === "mahir.race@gmail.com" || u.id === "C2OOIbUqumPNFx6GS42eD40380V2")) {
+          const allUsers: any[] = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as any),
+          }));
+          if (
+            !allUsers.some(
+              (u) =>
+                (u.email || "").toLowerCase() === "mahir.race@gmail.com" ||
+                u.id === "C2OOIbUqumPNFx6GS42eD40380V2"
+            )
+          ) {
             allUsers.unshift({
               id: currentUser?.uid || "C2OOIbUqumPNFx6GS42eD40380V2",
               name: "Mostakim Rahman Mahir",
               email: currentUser?.email || "mahir.race@gmail.com",
               role: "admin",
               roleTitle: "Team Leader & Founder",
+              allowedCourses: ["little_makers", "junior_explorers", "senior_builders"],
             });
           }
           setUsers(allUsers);
@@ -70,28 +135,18 @@ export default function MembersDashboard() {
               email: currentUser?.email || "mahir.race@gmail.com",
               role: "admin",
               roleTitle: "Team Leader & Founder",
-            }
+              allowedCourses: ["little_makers", "junior_explorers", "senior_builders"],
+            },
           ]);
         }
       },
       (err) => {
         console.warn("Could not read users from Firestore:", err);
-        setUsers([
-          {
-            id: currentUser?.uid || "C2OOIbUqumPNFx6GS42eD40380V2",
-            name: "Mostakim Rahman Mahir",
-            email: currentUser?.email || "mahir.race@gmail.com",
-            role: "admin",
-            roleTitle: "Team Leader & Founder",
-          }
-        ]);
       }
     );
 
-    // Listen to recruitment applications
-    const qRecruit = query(collection(db, "recruitment"), orderBy("submittedAt", "desc"));
-    const unsubRecruit = onSnapshot(qRecruit, (snapshot) => {
-      const apps = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const unsubRecruit = onSnapshot(collection(db, "recruitment"), (snapshot) => {
+      const apps = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
       setRecruitmentApps(apps);
     });
 
@@ -99,26 +154,114 @@ export default function MembersDashboard() {
       unsubUsers();
       unsubRecruit();
     };
-  }, [canAccess]);
+  }, [canAccess, currentUser?.email, currentUser?.uid]);
 
-  const handleOpenRoleModal = (user: any) => {
-    setEditingMember(user);
-    setSelectedStatus(user.role || "member");
-    setSelectedPermissions(Array.isArray(user.permissions) ? user.permissions : []);
-    setCustomRoleTitle(user.roleTitle || "");
-    
-    // Determine initial preset
-    if (user.role === "admin") {
+  // Separate strictly active members vs pending/declined recruitment applicants!
+  const activeMembers = useMemo(
+    () => users.filter((u) => u.role === "member" || u.role === "admin"),
+    [users]
+  );
+
+  const mergedRecruitmentApps = useMemo<MergedRecruitmentApp[]>(() => {
+    const byUid = new Map<string, any>();
+    const byEmail = new Map<string, any>();
+    users.forEach((u) => {
+      byUid.set(u.id, u);
+      if (u.email) byEmail.set(String(u.email).toLowerCase().trim(), u);
+    });
+
+    const seenUserIds = new Set<string>();
+    const seenEmails = new Set<string>();
+    const list: MergedRecruitmentApp[] = [];
+
+    recruitmentApps.forEach((r) => {
+      const email = String(r.email || "").toLowerCase().trim();
+      const matchedUser =
+        (r.uid && byUid.get(r.uid)) || (email && byEmail.get(email)) || null;
+      const userId = matchedUser?.id || r.uid;
+      if (userId) seenUserIds.add(userId);
+      if (email) seenEmails.add(email);
+
+      const userRole = matchedUser?.role;
+      const derivedStatus: "pending" | "approved" | "rejected" =
+        userRole === "member" || userRole === "admin"
+          ? "approved"
+          : userRole === "declined"
+          ? "rejected"
+          : r.status === "approved" || r.status === "rejected"
+          ? r.status
+          : "pending";
+
+      list.push({
+        key: `rec_${r.id}`,
+        recruitmentId: r.id,
+        userId,
+        name: r.name || matchedUser?.name || "Applicant",
+        email: r.email || matchedUser?.email || "",
+        phone: r.phone || matchedUser?.phone || "",
+        gender: r.gender || matchedUser?.gender,
+        classLevel: r.classLevel || matchedUser?.classLevel,
+        institution: r.institution || matchedUser?.institution,
+        department: r.department || matchedUser?.department,
+        skills: r.skills,
+        reason: r.reason,
+        status: derivedStatus,
+        submittedAt: r.submittedAt || matchedUser?.joinedAt || matchedUser?.createdAt,
+      });
+    });
+
+    // Include any pending or declined accounts created via /recruitment before paired recruitment doc existed (e.g. Joyanta Saha)
+    users.forEach((u) => {
+      const email = String(u.email || "").toLowerCase().trim();
+      if (u.role !== "pending" && u.role !== "declined") return;
+      if (seenUserIds.has(u.id) || (email && seenEmails.has(email))) return;
+
+      list.push({
+        key: `usr_${u.id}`,
+        userId: u.id,
+        name: u.name || "Applicant",
+        email: u.email || "",
+        phone: u.phone || "",
+        gender: u.gender,
+        classLevel: u.classLevel,
+        institution: u.institution,
+        department: u.department,
+        skills: u.skills,
+        reason: u.reason,
+        status: u.role === "declined" ? "rejected" : "pending",
+        submittedAt: u.joinedAt || u.createdAt,
+      });
+    });
+
+    list.sort((a, b) => {
+      const ta = a.submittedAt ? new Date(a.submittedAt).getTime() : 0;
+      const tb = b.submittedAt ? new Date(b.submittedAt).getTime() : 0;
+      return tb - ta;
+    });
+    return list;
+  }, [users, recruitmentApps]);
+
+  const handleOpenRoleModal = (member: any) => {
+    setEditingMember(member);
+    setSelectedStatus(member.role || "member");
+    setSelectedPermissions(Array.isArray(member.permissions) ? member.permissions : []);
+    setSelectedCourses(Array.isArray(member.allowedCourses) ? member.allowedCourses : []);
+    setCustomRoleTitle(member.roleTitle || "");
+
+    if (member.role === "admin") {
       setSelectedPreset("admin");
-    } else if (user.rolePreset) {
-      setSelectedPreset(user.rolePreset);
+    } else if (member.rolePreset) {
+      setSelectedPreset(member.rolePreset);
     } else {
-      const matched = ROLE_PRESETS.find(p => 
-        p.id !== "admin" && 
-        p.permissions.length === (user.permissions?.length || 0) &&
-        p.permissions.every((perm: string) => user.permissions?.includes(perm))
+      const matched = ROLE_PRESETS.find(
+        (p) =>
+          p.id !== "admin" &&
+          p.permissions.length === (member.permissions?.length || 0) &&
+          p.permissions.every((perm: string) => member.permissions?.includes(perm))
       );
-      setSelectedPreset(matched ? matched.id : user.permissions?.length ? "custom" : "member");
+      setSelectedPreset(
+        matched ? matched.id : member.permissions?.length ? "custom" : "member"
+      );
     }
   };
 
@@ -126,7 +269,7 @@ export default function MembersDashboard() {
     setSelectedPreset(presetId);
     if (presetId === "admin") {
       setSelectedStatus("admin");
-      const adminPreset = ROLE_PRESETS.find(p => p.id === "admin");
+      const adminPreset = ROLE_PRESETS.find((p) => p.id === "admin");
       setSelectedPermissions(adminPreset ? [...adminPreset.permissions] : []);
       setCustomRoleTitle("Administrator");
     } else if (presetId === "member") {
@@ -135,10 +278,9 @@ export default function MembersDashboard() {
       setCustomRoleTitle("");
     } else if (presetId === "custom") {
       setSelectedStatus("member");
-      // Keep existing permissions
     } else {
       setSelectedStatus("member");
-      const preset = ROLE_PRESETS.find(p => p.id === presetId);
+      const preset = ROLE_PRESETS.find((p) => p.id === presetId);
       if (preset) {
         setSelectedPermissions([...preset.permissions]);
         setCustomRoleTitle(preset.name);
@@ -148,8 +290,14 @@ export default function MembersDashboard() {
 
   const handleTogglePermission = (permKey: string) => {
     setSelectedPreset("custom");
-    setSelectedPermissions(prev => 
-      prev.includes(permKey) ? prev.filter(k => k !== permKey) : [...prev, permKey]
+    setSelectedPermissions((prev) =>
+      prev.includes(permKey) ? prev.filter((k) => k !== permKey) : [...prev, permKey]
+    );
+  };
+
+  const handleToggleCourse = (courseId: CourseTrackId) => {
+    setSelectedCourses((prev) =>
+      prev.includes(courseId) ? prev.filter((c) => c !== courseId) : [...prev, courseId]
     );
   };
 
@@ -159,17 +307,24 @@ export default function MembersDashboard() {
 
     try {
       const isSelf = editingMember.id === currentUser?.uid;
-      // Prevent self lock-out from admin
-      const finalRole = isSelf && role === "admin" ? "admin" : (selectedPreset === "admin" ? "admin" : selectedStatus);
+      const finalRole =
+        isSelf && role === "admin"
+          ? "admin"
+          : selectedPreset === "admin"
+          ? "admin"
+          : selectedStatus;
 
       await updateDoc(doc(db, "users", editingMember.id), {
         role: finalRole,
         permissions: selectedPermissions,
+        allowedCourses: selectedCourses,
         rolePreset: selectedPreset,
-        roleTitle: customRoleTitle.trim()
+        roleTitle: customRoleTitle.trim(),
       });
 
-      alert(`Updated roles and permissions for ${editingMember.name || editingMember.email}!`);
+      alert(
+        `Updated roles & course access for ${editingMember.name || editingMember.email}!`
+      );
       setEditingMember(null);
     } catch (error) {
       console.error("Error saving roles:", error);
@@ -187,7 +342,7 @@ export default function MembersDashboard() {
 
     try {
       await updateDoc(doc(db, "users", userId), {
-        role: newStatus
+        role: newStatus,
       });
     } catch (error) {
       console.error("Error updating status:", error);
@@ -200,7 +355,11 @@ export default function MembersDashboard() {
       alert("You cannot delete your own account from here.");
       return;
     }
-    if (window.confirm(`Are you sure you want to remove user "${userEmail}" from the database? This cannot be undone.`)) {
+    if (
+      window.confirm(
+        `Are you sure you want to remove user "${userEmail}" from the database? This cannot be undone.`
+      )
+    ) {
       try {
         await deleteDoc(doc(db, "users", userId));
       } catch (error) {
@@ -210,21 +369,62 @@ export default function MembersDashboard() {
     }
   };
 
-  const handleUpdateAppStatus = async (appId: string, newStatus: string) => {
+  const getAppCourses = (appKey: string): CourseTrackId[] =>
+    appCoursesMap[appKey] ?? ["junior_explorers"];
+
+  const toggleAppCourse = (appKey: string, courseId: CourseTrackId) => {
+    const current = getAppCourses(appKey);
+    const next = current.includes(courseId)
+      ? current.filter((c) => c !== courseId)
+      : [...current, courseId];
+    setAppCoursesMap((prev) => ({ ...prev, [appKey]: next }));
+  };
+
+  const handleUpdateAppStatus = async (
+    app: MergedRecruitmentApp,
+    newStatus: "approved" | "rejected"
+  ) => {
     try {
-      await updateDoc(doc(db, "recruitment", appId), {
-        status: newStatus
-      });
+      const grantedCourses = getAppCourses(app.key);
+      if (app.recruitmentId) {
+        await updateDoc(doc(db, "recruitment", app.recruitmentId), {
+          status: newStatus,
+        });
+      }
+      if (app.userId) {
+        await setDoc(
+          doc(db, "users", app.userId),
+          {
+            role: newStatus === "approved" ? "member" : "declined",
+            ...(newStatus === "approved"
+              ? {
+                  allowedCourses: grantedCourses,
+                  approvedAt: new Date().toISOString(),
+                }
+              : {}),
+          },
+          { merge: true }
+        );
+      }
     } catch (error) {
       console.error("Error updating status:", error);
       alert("Failed to update recruitment application status.");
     }
   };
 
-  const handleDeleteApp = async (appId: string, applicantName: string) => {
-    if (window.confirm(`Are you sure you want to permanently delete application from ${applicantName}?`)) {
+  const handleDeleteApp = async (app: MergedRecruitmentApp) => {
+    if (
+      window.confirm(
+        `Are you sure you want to permanently delete application from ${app.name}?`
+      )
+    ) {
       try {
-        await deleteDoc(doc(db, "recruitment", appId));
+        if (app.recruitmentId) {
+          await deleteDoc(doc(db, "recruitment", app.recruitmentId));
+        }
+        if (app.userId && app.status !== "approved") {
+          await deleteDoc(doc(db, "users", app.userId));
+        }
       } catch (error) {
         console.error("Error deleting application:", error);
         alert("Failed to delete application.");
@@ -232,45 +432,217 @@ export default function MembersDashboard() {
     }
   };
 
+  const handleGeneratePassword = () => {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+    let pw = "RB-";
+    for (let i = 0; i < 6; i++) {
+      pw += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    setCreateForm((prev) => ({ ...prev, password: pw }));
+  };
+
+  const handleCreateMemberSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreateBusy(true);
+    setCreateError("");
+    setCreatedCredentials(null);
+
+    const cleanName = createForm.name.trim();
+    const cleanEmail = createForm.email.trim().toLowerCase();
+    const cleanInstitution = createForm.institution.trim();
+    const nowIso = new Date().toISOString();
+    const memberCode = `RB-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    try {
+      const newUid = await createMemberAuthAccount(cleanEmail, createForm.password);
+      await setDoc(doc(db, "users", newUid), {
+        memberCode,
+        name: cleanName,
+        email: cleanEmail,
+        phone: createForm.phone.trim(),
+        gender: createForm.gender,
+        classLevel: createForm.classLevel,
+        institution: cleanInstitution,
+        department: cleanInstitution
+          ? `${createForm.classLevel} • ${cleanInstitution}`
+          : createForm.classLevel,
+        username: cleanEmail.split("@")[0],
+        role: createForm.role,
+        allowedCourses:
+          createForm.role === "admin"
+            ? ["little_makers", "junior_explorers", "senior_builders"]
+            : createForm.allowedCourses,
+        createdByAdmin: true,
+        joinedAt: nowIso,
+        createdAt: nowIso,
+      });
+
+      setCreatedCredentials({
+        memberCode,
+        name: cleanName,
+        email: cleanEmail,
+        password: createForm.password,
+      });
+      setCopiedCreds(false);
+    } catch (err: any) {
+      console.error("Admin direct member creation failed:", err);
+      const code = err?.code;
+      if (code === "auth/email-already-in-use") {
+        setCreateError("A Firebase login with this email already exists.");
+      } else {
+        setCreateError(err?.message || "Failed to create member profile.");
+      }
+    } finally {
+      setCreateBusy(false);
+    }
+  };
+
+  const handleCopyCredentials = () => {
+    if (!createdCredentials) return;
+    const text = `RoboBee Innovators Member Portal Login\nMember ID: ${createdCredentials.memberCode}\nName: ${createdCredentials.name}\nEmail: ${createdCredentials.email}\nPassword: ${createdCredentials.password}\nPortal: https://www.robobeeinnovators.org/portal`;
+    navigator.clipboard?.writeText(text).then(() => setCopiedCreds(true));
+  };
+
   if (!canAccess) {
-    return <div style={{ color: '#ff5555', padding: '2rem' }}>Access Denied. Member Management or Admin privileges required.</div>;
+    return (
+      <div style={{ color: "#ff5555", padding: "2rem" }}>
+        Access Denied. Member Management or Admin privileges required.
+      </div>
+    );
   }
 
-  const filteredUsers = users.filter(u => {
+  const filteredUsers = activeMembers.filter((u) => {
     const q = searchQuery.toLowerCase();
     const name = (u.name || "").toLowerCase();
     const email = (u.email || "").toLowerCase();
     const username = (u.username || "").toLowerCase();
-    const roleTitle = (u.roleTitle || "").toLowerCase();
-    return name.includes(q) || email.includes(q) || username.includes(q) || roleTitle.includes(q);
+    const memberCode = (u.memberCode || "").toLowerCase();
+    const institution = (u.institution || "").toLowerCase();
+    return (
+      name.includes(q) ||
+      email.includes(q) ||
+      username.includes(q) ||
+      memberCode.includes(q) ||
+      institution.includes(q)
+    );
   });
 
-  const filteredRecruitment = recruitmentApps.filter(a => {
+  const pendingRecruitCount = mergedRecruitmentApps.filter(
+    (a) => a.status === "pending"
+  ).length;
+
+  const filteredRecruitment = mergedRecruitmentApps.filter((a) => {
     const q = searchQuery.toLowerCase();
-    const matchQuery = !searchQuery || 
-      (a.name || "").toLowerCase().includes(q) || 
-      (a.email || "").toLowerCase().includes(q) || 
-      (a.department || "").toLowerCase().includes(q) ||
-      (a.skills || "").toLowerCase().includes(q);
+    const matchQuery =
+      !searchQuery ||
+      (a.name || "").toLowerCase().includes(q) ||
+      (a.email || "").toLowerCase().includes(q) ||
+      (a.institution || "").toLowerCase().includes(q) ||
+      (a.classLevel || "").toLowerCase().includes(q) ||
+      (a.department || "").toLowerCase().includes(q);
     const matchStatus = recruitmentFilter === "all" || a.status === recruitmentFilter;
     return matchQuery && matchStatus;
   });
 
+  const renderCoursePills = (member: any) => {
+    if (member.role === "admin") {
+      return (
+        <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "#0369a1" }}>
+          All Courses (Admin)
+        </span>
+      );
+    }
+    const list: CourseTrackId[] = Array.isArray(member.allowedCourses)
+      ? member.allowedCourses
+      : [];
+    if (list.length === 0) {
+      return (
+        <span style={{ fontSize: "0.72rem", color: "#9ca3af", fontWeight: 600 }}>
+          No courses unlocked
+        </span>
+      );
+    }
+    return (
+      <div style={{ display: "flex", gap: "4px", flexWrap: "wrap", marginTop: "4px" }}>
+        {list.map((cid) => {
+          const track = CURRICULUM_COURSES.find((c) => c.id === cid);
+          return (
+            <span
+              key={cid}
+              style={{
+                fontSize: "0.7rem",
+                fontWeight: 700,
+                padding: "2px 7px",
+                borderRadius: "999px",
+                background: "#eaf4ec",
+                color: "#166534",
+                border: "1px solid #bbf7d0",
+              }}
+            >
+              {track ? track.name : cid}
+            </span>
+          );
+        })}
+      </div>
+    );
+  };
+
   return (
     <div>
-      <div style={{ marginBottom: '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem' }}>
+      <div
+        style={{
+          marginBottom: "2rem",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "flex-start",
+          flexWrap: "wrap",
+          gap: "1rem",
+        }}
+      >
         <div>
-          <h1 style={{ fontSize: '2rem', color: 'var(--text-primary)' }}>Member & Role Management</h1>
-          <p style={{ color: 'var(--text-secondary)' }}>Manage access levels, assign individual task permissions, and approve recruits.</p>
+          <h1 style={{ fontSize: "2rem", color: "var(--text-primary)" }}>
+            Member &amp; Role Management
+          </h1>
+          <p style={{ color: "var(--text-secondary)" }}>
+            Manage active members, grant course access, create offline logins, and review
+            recruitment applications.
+          </p>
         </div>
-        <input 
-          type="text"
-          placeholder="Search by name, email, or role..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className={styles.input}
-          style={{ maxWidth: '320px', padding: '0.6rem 1rem' }}
-        />
+
+        <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+          <input
+            type="text"
+            placeholder="Search name, ID, email, school..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className={styles.input}
+            style={{ maxWidth: "260px", padding: "0.6rem 1rem" }}
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setCreateError("");
+              setCreatedCredentials(null);
+              setCreateModalOpen(true);
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "0.45rem",
+              padding: "0.65rem 1.05rem",
+              borderRadius: "9px",
+              border: "none",
+              background: "#6B0F24",
+              color: "#ffffff",
+              fontWeight: 750,
+              fontSize: "0.85rem",
+              cursor: "pointer",
+            }}
+          >
+            <UserPlus size={16} />
+            <span>Create Member Profile</span>
+          </button>
+        </div>
       </div>
 
       {/* Tab Switcher: Active Members vs Recruitment Applications */}
@@ -282,22 +654,27 @@ export default function MembersDashboard() {
         >
           <Users size={16} />
           <span>Active Team &amp; RBAC</span>
-          <span className={styles.tabBadge}>{users.length}</span>
+          <span className={styles.tabBadge}>{activeMembers.length}</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab("recruitment")}
-          className={`${styles.tabBtn} ${activeTab === "recruitment" ? styles.tabBtnActive : ""}`}
+          className={`${styles.tabBtn} ${
+            activeTab === "recruitment" ? styles.tabBtnActive : ""
+          }`}
         >
           <UserPlus size={16} />
           <span>Recruitment Applications</span>
-          {recruitmentApps.filter(a => a.status === "pending").length > 0 ? (
-            <span className={styles.tabBadge} style={{ background: "#F5B800", color: "#111827" }}>
-              {recruitmentApps.filter(a => a.status === "pending").length} Pending
+          {pendingRecruitCount > 0 ? (
+            <span
+              className={styles.tabBadge}
+              style={{ background: "#F5B800", color: "#111827" }}
+            >
+              {pendingRecruitCount} Pending
             </span>
           ) : (
-            <span className={styles.tabBadge}>{recruitmentApps.length}</span>
+            <span className={styles.tabBadge}>{mergedRecruitmentApps.length}</span>
           )}
         </button>
       </div>
@@ -305,234 +682,301 @@ export default function MembersDashboard() {
       {activeTab === "members" && (
         <>
           {/* Desktop View: Multi-Column Data Table */}
-          <div className={`glass-panel ${styles.desktopTableContainer}`} style={{ padding: '1.5rem' }}>
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th>Member</th>
-              <th>Contact</th>
-              <th>Account Status</th>
-              <th>Assigned Role / Privileges</th>
-              <th style={{ textAlign: 'right' }}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
+          <div
+            className={`glass-panel ${styles.desktopTableContainer}`}
+            style={{ padding: "1.5rem" }}
+          >
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Member</th>
+                  <th>Contact &amp; School</th>
+                  <th>Status</th>
+                  <th>Role &amp; Course Access</th>
+                  <th style={{ textAlign: "right" }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredUsers.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={5}
+                      style={{
+                        padding: "2rem",
+                        textAlign: "center",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      {activeMembers.length === 0
+                        ? "No active members yet."
+                        : "No matching active members found."}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredUsers.map((u) => {
+                    const badge = getUserRoleBadge(u);
+                    const isSelf = u.id === currentUser?.uid;
+
+                    return (
+                      <tr key={u.id}>
+                        <td>
+                          <div style={{ color: "var(--text-primary)", fontWeight: "bold" }}>
+                            {u.name || "N/A"}{" "}
+                            {isSelf && (
+                              <span style={{ color: "#00d2ff", fontSize: "0.8rem" }}>
+                                (You)
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ color: "var(--accent-primary)", fontSize: "0.82rem" }}>
+                            {u.memberCode ? `${u.memberCode} • ` : ""}@{u.username || "member"}
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ color: "var(--text-secondary)", fontSize: "0.88rem" }}>
+                            {u.email}
+                          </div>
+                          <div style={{ color: "var(--text-secondary)", fontSize: "0.78rem" }}>
+                            {u.phone || "No phone"}
+                            {u.classLevel ? ` • ${u.classLevel}` : ""}
+                            {u.institution ? ` · ${u.institution}` : ""}
+                          </div>
+                        </td>
+                        <td>
+                          <select
+                            value={u.role || "member"}
+                            onChange={(e) => handleDirectStatusChange(u.id, e.target.value)}
+                            disabled={isSelf && u.role === "admin"}
+                            className={styles.statusSelect}
+                            style={{
+                              color:
+                                u.role === "admin"
+                                  ? "#00d2ff"
+                                  : u.role === "declined"
+                                  ? "#ff5555"
+                                  : "var(--text-primary)",
+                              cursor: isSelf ? "default" : "pointer",
+                            }}
+                          >
+                            <option value="pending">Pending</option>
+                            <option value="member">Active Member</option>
+                            <option value="admin">Full Admin</option>
+                            <option value="declined">Declined</option>
+                          </select>
+                        </td>
+                        <td>
+                          <span
+                            style={{
+                              color: badge.color,
+                              background: badge.background,
+                              padding: "0.28rem 0.65rem",
+                              borderRadius: "6px",
+                              fontSize: "0.82rem",
+                              fontWeight: "600",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "0.4rem",
+                              border: `1px solid ${badge.color}33`,
+                            }}
+                          >
+                            {badge.label}
+                          </span>
+                          <div>{renderCoursePills(u)}</div>
+                        </td>
+                        <td style={{ textAlign: "right" }}>
+                          <div
+                            style={{
+                              display: "inline-flex",
+                              gap: "0.45rem",
+                              alignItems: "center",
+                            }}
+                          >
+                            <button
+                              onClick={() => handleOpenRoleModal(u)}
+                              style={{
+                                background: "rgba(168, 85, 247, 0.14)",
+                                border: "1px solid rgba(168, 85, 247, 0.35)",
+                                color: "#7e22ce",
+                                padding: "0.4rem 0.75rem",
+                                borderRadius: "6px",
+                                cursor: "pointer",
+                                fontSize: "0.8rem",
+                                fontWeight: "700",
+                                whiteSpace: "nowrap",
+                              }}
+                              title="Assign roles and course track access"
+                            >
+                              🛡️ Access &amp; Roles
+                            </button>
+
+                            <Link
+                              href={`/dashboard/members/${u.id}`}
+                              style={{
+                                background: "rgba(0, 210, 255, 0.14)",
+                                border: "1px solid rgba(0, 210, 255, 0.3)",
+                                color: "#0369a1",
+                                padding: "0.4rem 0.75rem",
+                                borderRadius: "6px",
+                                fontSize: "0.8rem",
+                                textDecoration: "none",
+                                fontWeight: "700",
+                              }}
+                            >
+                              Profile
+                            </Link>
+
+                            {!isSelf && (
+                              <button
+                                onClick={() => handleDeleteUser(u.id, u.email)}
+                                style={{
+                                  background: "rgba(255, 85, 85, 0.12)",
+                                  border: "1px solid rgba(255, 85, 85, 0.3)",
+                                  color: "#dc2626",
+                                  padding: "0.4rem 0.75rem",
+                                  borderRadius: "6px",
+                                  cursor: "pointer",
+                                  fontSize: "0.8rem",
+                                  fontWeight: "600",
+                                }}
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile View: Dedicated Member Cards */}
+          <div className={styles.mobileCardsContainer}>
             {filteredUsers.length === 0 ? (
-              <tr>
-                <td colSpan={5} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-                  {users.length === 0 ? "Loading users..." : "No matching members found."}
-                </td>
-              </tr>
+              <div
+                className="glass-panel"
+                style={{
+                  padding: "2rem",
+                  textAlign: "center",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                {activeMembers.length === 0
+                  ? "No active members yet."
+                  : "No matching active members found."}
+              </div>
             ) : (
-              filteredUsers.map(u => {
+              filteredUsers.map((u) => {
                 const badge = getUserRoleBadge(u);
                 const isSelf = u.id === currentUser?.uid;
+                const initials = (u.name || u.email || "M").substring(0, 2).toUpperCase();
 
                 return (
-                  <tr key={u.id}>
-                    <td>
-                      <div style={{ color: 'var(--text-primary)', fontWeight: 'bold' }}>
-                        {u.name || "N/A"} {isSelf && <span style={{ color: '#00d2ff', fontSize: '0.8rem' }}>(You)</span>}
+                  <div key={u.id} className={styles.memberCard}>
+                    <div className={styles.cardTop}>
+                      <div className={styles.avatarCircle}>{initials}</div>
+                      <div className={styles.cardDetails}>
+                        <div className={styles.memberName}>
+                          {u.name || "N/A"}{" "}
+                          {isSelf && (
+                            <span style={{ color: "#00d2ff", fontSize: "0.75rem" }}>(You)</span>
+                          )}
+                        </div>
+                        <div className={styles.memberUsername}>
+                          {u.memberCode ? `${u.memberCode} • ` : ""}@{u.username || "member"}
+                        </div>
+                        <div className={styles.memberContact}>{u.email}</div>
+                        {u.phone && <div className={styles.memberContact}>📞 {u.phone}</div>}
+                        {(u.classLevel || u.institution) && (
+                          <div className={styles.memberContact}>
+                            {[u.classLevel, u.institution].filter(Boolean).join(" · ")}
+                          </div>
+                        )}
                       </div>
-                      <div style={{ color: 'var(--accent-primary)', fontSize: '0.85rem' }}>
-                        @{u.username || "unknown"}
-                      </div>
-                    </td>
-                    <td>
-                      <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>{u.email}</div>
-                      <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>{u.phone || "No phone"}</div>
-                    </td>
-                    <td>
-                      <select 
-                        value={u.role || 'pending'} 
+                    </div>
+
+                    <div className={styles.badgesRow}>
+                      <span
+                        style={{
+                          color: badge.color,
+                          background: badge.background,
+                          padding: "0.25rem 0.6rem",
+                          borderRadius: "6px",
+                          fontSize: "0.8rem",
+                          fontWeight: "600",
+                          border: `1px solid ${badge.color}33`,
+                        }}
+                      >
+                        {badge.label}
+                      </span>
+
+                      <select
+                        value={u.role || "member"}
                         onChange={(e) => handleDirectStatusChange(u.id, e.target.value)}
                         disabled={isSelf && u.role === "admin"}
                         className={styles.statusSelect}
-                        style={{ 
-                          color: u.role === 'admin' ? '#00d2ff' : u.role === 'declined' ? '#ff5555' : u.role === 'pending' ? '#F4B304' : 'var(--text-primary)', 
-                          cursor: isSelf ? 'default' : 'pointer'
+                        style={{
+                          color:
+                            u.role === "admin"
+                              ? "#00d2ff"
+                              : u.role === "declined"
+                              ? "#ff5555"
+                              : "var(--text-primary)",
+                          cursor: isSelf ? "default" : "pointer",
                         }}
                       >
-                        <option value="pending">Pending</option>
-                        <option value="member">Active Member</option>
-                        <option value="admin">Full Admin</option>
-                        <option value="declined">Declined</option>
+                        <option value="pending">Status: Pending</option>
+                        <option value="member">Status: Active</option>
+                        <option value="admin">Status: Admin</option>
+                        <option value="declined">Status: Declined</option>
                       </select>
-                    </td>
-                    <td>
-                      <span style={{ 
-                        color: badge.color, 
-                        background: badge.background,
-                        padding: '0.3rem 0.7rem',
-                        borderRadius: '6px',
-                        fontSize: '0.85rem',
-                        fontWeight: '600',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.4rem',
-                        border: `1px solid ${badge.color}33`
-                      }}>
-                        {badge.label}
-                      </span>
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'inline-flex', gap: '0.5rem', alignItems: 'center' }}>
+                    </div>
+
+                    <div>{renderCoursePills(u)}</div>
+
+                    <div className={styles.mobileActionsGrid}>
+                      <button
+                        onClick={() => handleOpenRoleModal(u)}
+                        className={`${styles.mobileBtn} ${styles.roleBtn}`}
+                      >
+                        🛡️ Access &amp; Roles
+                      </button>
+
+                      <Link
+                        href={`/dashboard/members/${u.id}`}
+                        className={`${styles.mobileBtn} ${styles.profileBtn}`}
+                      >
+                        Profile
+                      </Link>
+
+                      {!isSelf && (
                         <button
-                          onClick={() => handleOpenRoleModal(u)}
-                          style={{
-                            background: 'rgba(168, 85, 247, 0.15)',
-                            border: '1px solid rgba(168, 85, 247, 0.3)',
-                            color: '#c084fc',
-                            padding: '0.4rem 0.8rem',
-                            borderRadius: '4px',
-                            cursor: 'pointer',
-                            fontSize: '0.85rem',
-                            fontWeight: '600',
-                            whiteSpace: 'nowrap'
-                          }}
-                          title="Assign special roles and task permissions"
+                          onClick={() => handleDeleteUser(u.id, u.email)}
+                          className={`${styles.mobileBtn} ${styles.deleteBtn}`}
                         >
-                          🛡️ Assign Role
+                          Delete Member
                         </button>
-
-                        <Link 
-                          href={`/dashboard/members/${u.id}`}
-                          style={{ 
-                            background: 'rgba(0, 210, 255, 0.15)', 
-                            border: '1px solid rgba(0, 210, 255, 0.3)', 
-                            color: '#00d2ff', 
-                            padding: '0.4rem 0.8rem', 
-                            borderRadius: '4px', 
-                            fontSize: '0.85rem', 
-                            textDecoration: 'none',
-                            fontWeight: '600'
-                          }}
-                        >
-                          Profile
-                        </Link>
-
-                        {!isSelf && (
-                          <button 
-                            onClick={() => handleDeleteUser(u.id, u.email)}
-                            style={{ 
-                              background: 'rgba(255, 85, 85, 0.15)', 
-                              border: '1px solid rgba(255, 85, 85, 0.3)', 
-                              color: '#ff5555', 
-                              padding: '0.4rem 0.8rem', 
-                              borderRadius: '4px', 
-                              cursor: 'pointer', 
-                              fontSize: '0.85rem' 
-                            }}
-                          >
-                            Delete
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
+                      )}
+                    </div>
+                  </div>
                 );
               })
             )}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Mobile View: Dedicated Member Cards */}
-      <div className={styles.mobileCardsContainer}>
-        {filteredUsers.length === 0 ? (
-          <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-            {users.length === 0 ? "Loading users..." : "No matching members found."}
           </div>
-        ) : (
-          filteredUsers.map(u => {
-            const badge = getUserRoleBadge(u);
-            const isSelf = u.id === currentUser?.uid;
-            const initials = (u.name || u.email || "M").substring(0, 2).toUpperCase();
-
-            return (
-              <div key={u.id} className={styles.memberCard}>
-                <div className={styles.cardTop}>
-                  <div className={styles.avatarCircle}>{initials}</div>
-                  <div className={styles.cardDetails}>
-                    <div className={styles.memberName}>
-                      {u.name || "N/A"} {isSelf && <span style={{ color: '#00d2ff', fontSize: '0.75rem' }}>(You)</span>}
-                    </div>
-                    <div className={styles.memberUsername}>@{u.username || "unknown"}</div>
-                    <div className={styles.memberContact}>{u.email}</div>
-                    {u.phone && <div className={styles.memberContact}>📞 {u.phone}</div>}
-                  </div>
-                </div>
-
-                <div className={styles.badgesRow}>
-                  <span style={{ 
-                    color: badge.color, 
-                    background: badge.background,
-                    padding: '0.25rem 0.6rem',
-                    borderRadius: '6px',
-                    fontSize: '0.8rem',
-                    fontWeight: '600',
-                    border: `1px solid ${badge.color}33`
-                  }}>
-                    {badge.label}
-                  </span>
-
-                  <select 
-                    value={u.role || 'pending'} 
-                    onChange={(e) => handleDirectStatusChange(u.id, e.target.value)}
-                    disabled={isSelf && u.role === "admin"}
-                    className={styles.statusSelect}
-                    style={{ 
-                      color: u.role === 'admin' ? '#00d2ff' : u.role === 'declined' ? '#ff5555' : u.role === 'pending' ? '#F4B304' : 'var(--text-primary)', 
-                      cursor: isSelf ? 'default' : 'pointer'
-                    }}
-                  >
-                    <option value="pending">Status: Pending</option>
-                    <option value="member">Status: Active</option>
-                    <option value="admin">Status: Admin</option>
-                    <option value="declined">Status: Declined</option>
-                  </select>
-                </div>
-
-                <div className={styles.mobileActionsGrid}>
-                  <button
-                    onClick={() => handleOpenRoleModal(u)}
-                    className={`${styles.mobileBtn} ${styles.roleBtn}`}
-                  >
-                    🛡️ Roles
-                  </button>
-
-                  <Link 
-                    href={`/dashboard/members/${u.id}`}
-                    className={`${styles.mobileBtn} ${styles.profileBtn}`}
-                  >
-                    Profile
-                  </Link>
-
-                  {!isSelf && (
-                    <button 
-                      onClick={() => handleDeleteUser(u.id, u.email)}
-                      className={`${styles.mobileBtn} ${styles.deleteBtn}`}
-                    >
-                      Delete Member
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
         </>
       )}
 
       {activeTab === "recruitment" && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
           {/* Status filter bar */}
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
             {["all", "pending", "approved", "rejected"].map((st) => {
-              const count = st === "all" 
-                ? recruitmentApps.length 
-                : recruitmentApps.filter(a => a.status === st).length;
+              const count =
+                st === "all"
+                  ? mergedRecruitmentApps.length
+                  : mergedRecruitmentApps.filter((a) => a.status === st).length;
               const isSel = recruitmentFilter === st;
               return (
                 <button
@@ -540,28 +984,34 @@ export default function MembersDashboard() {
                   type="button"
                   onClick={() => setRecruitmentFilter(st)}
                   style={{
-                    padding: '0.45rem 0.9rem',
-                    borderRadius: '8px',
-                    border: `1px solid ${isSel ? '#9c6f18' : 'var(--border-subtle, #dfd7cc)'}`,
-                    background: isSel ? '#6B0F24' : 'var(--bg-secondary, #ffffff)',
-                    color: isSel ? '#ffffff' : 'var(--text-secondary, #6f665e)',
+                    padding: "0.45rem 0.9rem",
+                    borderRadius: "8px",
+                    border: `1px solid ${
+                      isSel ? "#9c6f18" : "var(--border-subtle, #dfd7cc)"
+                    }`,
+                    background: isSel ? "#6B0F24" : "var(--bg-secondary, #ffffff)",
+                    color: isSel ? "#ffffff" : "var(--text-secondary, #6f665e)",
                     fontWeight: 700,
-                    fontSize: '0.82rem',
-                    cursor: 'pointer',
-                    textTransform: 'capitalize',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.35rem',
+                    fontSize: "0.82rem",
+                    cursor: "pointer",
+                    textTransform: "capitalize",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "0.35rem",
                   }}
                 >
                   <span>{st}</span>
-                  <span style={{
-                    padding: '0.1rem 0.4rem',
-                    borderRadius: '999px',
-                    fontSize: '0.7rem',
-                    background: isSel ? 'rgba(255, 255, 255, 0.25)' : 'var(--bg-primary, #f7f5f1)',
-                    color: isSel ? '#ffffff' : 'var(--text-secondary, #6f665e)',
-                  }}>
+                  <span
+                    style={{
+                      padding: "0.1rem 0.4rem",
+                      borderRadius: "999px",
+                      fontSize: "0.7rem",
+                      background: isSel
+                        ? "rgba(255, 255, 255, 0.25)"
+                        : "var(--bg-primary, #f7f5f1)",
+                      color: isSel ? "#ffffff" : "var(--text-secondary, #6f665e)",
+                    }}
+                  >
                     {count}
                   </span>
                 </button>
@@ -570,171 +1020,413 @@ export default function MembersDashboard() {
           </div>
 
           {filteredRecruitment.length === 0 ? (
-            <div className="glass-panel" style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+            <div
+              className="glass-panel"
+              style={{
+                padding: "2.5rem",
+                textAlign: "center",
+                color: "var(--text-secondary)",
+              }}
+            >
               No recruitment applications found matching your criteria.
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              {filteredRecruitment.map((app) => (
-                <div key={app.id} className={styles.recruitmentCard}>
-                  <div className={styles.recruitmentTop}>
-                    <div>
-                      <h3 style={{ fontSize: '1.2rem', color: 'var(--text-primary)', margin: '0 0 0.25rem 0' }}>
-                        {app.name}
-                      </h3>
-                      <div style={{ color: 'var(--accent-primary, #9c6f18)', fontSize: '0.88rem', fontWeight: 600 }}>
-                        {app.email} &bull; {app.phone}
+            <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+              {filteredRecruitment.map((app) => {
+                const chosenCourses = getAppCourses(app.key);
+                return (
+                  <div key={app.key} className={styles.recruitmentCard}>
+                    <div className={styles.recruitmentTop}>
+                      <div>
+                        <h3
+                          style={{
+                            fontSize: "1.2rem",
+                            color: "var(--text-primary)",
+                            margin: "0 0 0.25rem 0",
+                          }}
+                        >
+                          {app.name}
+                        </h3>
+                        <div
+                          style={{
+                            color: "var(--accent-primary, #9c6f18)",
+                            fontSize: "0.88rem",
+                            fontWeight: 600,
+                          }}
+                        >
+                          {app.email} &bull; {app.phone || "No phone"}
+                        </div>
+                        <div
+                          style={{
+                            color: "var(--text-secondary)",
+                            fontSize: "0.85rem",
+                            marginTop: "0.3rem",
+                            display: "flex",
+                            flexWrap: "wrap",
+                            gap: "0.75rem",
+                          }}
+                        >
+                          {app.gender && (
+                            <span>
+                              Gender: <strong>{app.gender}</strong>
+                            </span>
+                          )}
+                          {app.classLevel && (
+                            <span>
+                              Class: <strong>{app.classLevel}</strong>
+                            </span>
+                          )}
+                          {(app.institution || app.department) && (
+                            <span>
+                              School / Institution:{" "}
+                              <strong>{app.institution || app.department}</strong>
+                            </span>
+                          )}
+                          {app.submittedAt && (
+                            <span>
+                              &bull; Submitted:{" "}
+                              {new Date(app.submittedAt).toLocaleDateString()}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginTop: '0.2rem' }}>
-                        Department: <strong>{app.department || "General"}</strong>
-                        {app.submittedAt && (
-                          <span style={{ marginLeft: '0.75rem', color: 'var(--text-secondary)' }}>
-                            &bull; Submitted: {new Date(app.submittedAt).toLocaleDateString()}
-                          </span>
-                        )}
+
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                        <span
+                          style={{
+                            padding: "0.3rem 0.8rem",
+                            borderRadius: "6px",
+                            fontSize: "0.75rem",
+                            fontWeight: 800,
+                            textTransform: "uppercase",
+                            letterSpacing: "0.5px",
+                            backgroundColor:
+                              app.status === "pending"
+                                ? "rgba(245, 184, 0, 0.15)"
+                                : app.status === "approved"
+                                ? "rgba(16, 185, 129, 0.15)"
+                                : "rgba(220, 38, 38, 0.15)",
+                            color:
+                              app.status === "pending"
+                                ? "#9c6f18"
+                                : app.status === "approved"
+                                ? "#15803d"
+                                : "#dc2626",
+                            border: `1px solid ${
+                              app.status === "pending"
+                                ? "rgba(245, 184, 0, 0.35)"
+                                : app.status === "approved"
+                                ? "rgba(16, 185, 129, 0.35)"
+                                : "rgba(220, 38, 38, 0.35)"
+                            }`,
+                          }}
+                        >
+                          {app.status}
+                        </span>
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                      <span style={{
-                        padding: '0.3rem 0.8rem',
-                        borderRadius: '6px',
-                        fontSize: '0.75rem',
-                        fontWeight: 800,
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.5px',
-                        backgroundColor: app.status === 'pending' ? 'rgba(245, 184, 0, 0.15)' : 
-                                         app.status === 'approved' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(220, 38, 38, 0.15)',
-                        color: app.status === 'pending' ? '#9c6f18' : 
-                               app.status === 'approved' ? '#15803d' : '#dc2626',
-                        border: `1px solid ${app.status === 'pending' ? 'rgba(245, 184, 0, 0.35)' : 
-                                            app.status === 'approved' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(220, 38, 38, 0.35)'}`
-                      }}>
-                        {app.status || 'pending'}
-                      </span>
-                    </div>
-                  </div>
+                    {app.skills && (
+                      <div
+                        style={{
+                          background: "var(--bg-primary, #f7f5f1)",
+                          padding: "0.75rem 1rem",
+                          borderRadius: "8px",
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: "0.74rem",
+                            color: "var(--text-secondary)",
+                            fontWeight: 800,
+                            textTransform: "uppercase",
+                            marginBottom: "0.2rem",
+                          }}
+                        >
+                          Key Skills &amp; Experience
+                        </div>
+                        <div
+                          style={{
+                            color: "var(--text-primary)",
+                            fontSize: "0.9rem",
+                            lineHeight: 1.45,
+                          }}
+                        >
+                          {app.skills}
+                        </div>
+                      </div>
+                    )}
 
-                  {app.skills && (
-                    <div style={{ background: 'var(--bg-primary, #f7f5f1)', padding: '0.75rem 1rem', borderRadius: '8px' }}>
-                      <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 800, textTransform: 'uppercase', marginBottom: '0.2rem' }}>
-                        Key Skills &amp; Experience
+                    {app.reason && (
+                      <div>
+                        <div
+                          style={{
+                            fontSize: "0.74rem",
+                            color: "var(--text-secondary)",
+                            fontWeight: 800,
+                            textTransform: "uppercase",
+                            marginBottom: "0.2rem",
+                          }}
+                        >
+                          Reason for Joining RoboBee Innovators
+                        </div>
+                        <div
+                          style={{
+                            color: "var(--text-primary)",
+                            fontSize: "0.9rem",
+                            lineHeight: 1.45,
+                          }}
+                        >
+                          {app.reason}
+                        </div>
                       </div>
-                      <div style={{ color: 'var(--text-primary)', fontSize: '0.9rem', lineHeight: 1.45 }}>
-                        {app.skills}
-                      </div>
-                    </div>
-                  )}
+                    )}
 
-                  {app.reason && (
-                    <div>
-                      <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontWeight: 800, textTransform: 'uppercase', marginBottom: '0.2rem' }}>
-                        Reason for Joining RoboBee Innovators
+                    {app.status !== "approved" && (
+                      <div
+                        style={{
+                          padding: "0.65rem 0.85rem",
+                          borderRadius: "8px",
+                          background: "#faf8f4",
+                          border: "1px solid #eee8df",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "0.85rem",
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: "0.78rem",
+                            fontWeight: 800,
+                            color: "#6b0f24",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "5px",
+                          }}
+                        >
+                          <BookOpen size={14} />
+                          Grant Course Access on Approval:
+                        </span>
+                        {CURRICULUM_COURSES.map((course) => {
+                          const checked = chosenCourses.includes(course.id);
+                          return (
+                            <label
+                              key={course.id}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "6px",
+                                fontSize: "0.82rem",
+                                fontWeight: 650,
+                                cursor: "pointer",
+                                color: "#27211d",
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleAppCourse(app.key, course.id)}
+                                style={{ accentColor: "#6B0F24" }}
+                              />
+                              <span>{course.name}</span>
+                            </label>
+                          );
+                        })}
                       </div>
-                      <div style={{ color: 'var(--text-primary)', fontSize: '0.9rem', lineHeight: 1.45 }}>
-                        {app.reason}
-                      </div>
-                    </div>
-                  )}
+                    )}
 
-                  <div className={styles.recruitmentActions}>
-                    {app.status !== 'approved' && (
+                    <div className={styles.recruitmentActions}>
+                      {app.status !== "approved" && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateAppStatus(app, "approved")}
+                          className={styles.btnApprove}
+                        >
+                          Approve Recruit
+                        </button>
+                      )}
+                      {app.status !== "rejected" && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateAppStatus(app, "rejected")}
+                          className={styles.btnReject}
+                        >
+                          Reject
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => handleUpdateAppStatus(app.id, 'approved')}
-                        className={styles.btnApprove}
+                        onClick={() => handleDeleteApp(app)}
+                        style={{
+                          background: "transparent",
+                          color: "var(--text-secondary)",
+                          border: "1px solid var(--border-subtle, #dfd7cc)",
+                          padding: "0.45rem 0.85rem",
+                          borderRadius: "6px",
+                          fontSize: "0.8rem",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          marginLeft: "auto",
+                        }}
                       >
-                        Approve Recruit
+                        Delete
                       </button>
-                    )}
-                    {app.status !== 'rejected' && (
-                      <button
-                        type="button"
-                        onClick={() => handleUpdateAppStatus(app.id, 'rejected')}
-                        className={styles.btnReject}
-                      >
-                        Reject
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteApp(app.id, app.name)}
-                      style={{
-                        background: 'transparent',
-                        color: 'var(--text-secondary)',
-                        border: '1px solid var(--border-subtle, #dfd7cc)',
-                        padding: '0.45rem 0.85rem',
-                        borderRadius: '6px',
-                        fontSize: '0.8rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        marginLeft: 'auto'
-                      }}
-                    >
-                      Delete
-                    </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
       )}
 
-      {/* Role & Permissions Assignment Modal */}
+      {/* Role, Course Access & Permissions Modal */}
       {editingMember && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: 'rgba(0, 0, 0, 0.75)',
-          backdropFilter: 'blur(5px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 100,
-          padding: '1rem'
-        }}>
-          <div className="glass-panel" style={{
-            maxWidth: '600px',
-            width: '100%',
-            maxHeight: '90vh',
-            overflowY: 'auto',
-            padding: '2rem',
-            borderRadius: '12px',
-            border: '1px solid rgba(255, 255, 255, 0.15)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.5rem' }}>
+        <div
+          style={{
+            position: "fixed",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            background: "rgba(0, 0, 0, 0.72)",
+            backdropFilter: "blur(5px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1000,
+            padding: "1rem",
+          }}
+        >
+          <div
+            className="glass-panel"
+            style={{
+              maxWidth: "600px",
+              width: "100%",
+              maxHeight: "90vh",
+              overflowY: "auto",
+              padding: "2rem",
+              borderRadius: "14px",
+              background: "#ffffff",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                marginBottom: "1.25rem",
+              }}
+            >
               <div>
-                <h2 style={{ fontSize: '1.5rem', color: 'var(--text-primary)', marginBottom: '0.3rem' }}>
-                  Assign Role & Permissions
+                <h2 style={{ fontSize: "1.4rem", color: "#27211d", marginBottom: "0.25rem" }}>
+                  Course Access &amp; Roles
                 </h2>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-                  Configuring access for <strong>{editingMember.name || editingMember.email}</strong>
+                <p style={{ color: "#6f665e", fontSize: "0.9rem", margin: 0 }}>
+                  Configuring access for{" "}
+                  <strong>{editingMember.name || editingMember.email}</strong>
                 </p>
               </div>
-              <button 
+              <button
                 onClick={() => setEditingMember(null)}
-                style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', fontSize: '1.5rem', cursor: 'pointer' }}
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: "#6f665e",
+                  fontSize: "1.5rem",
+                  cursor: "pointer",
+                }}
               >
                 &times;
               </button>
             </div>
 
+            {/* Course Track Access Checkboxes */}
+            <div style={{ marginBottom: "1.5rem" }}>
+              <label
+                style={{
+                  display: "block",
+                  fontSize: "0.9rem",
+                  fontWeight: "bold",
+                  color: "#27211d",
+                  marginBottom: "0.5rem",
+                }}
+              >
+                Allowed Courses (Locked by Default Unless Checked)
+              </label>
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
+                {CURRICULUM_COURSES.map((course) => {
+                  const checked =
+                    selectedPreset === "admin" || selectedCourses.includes(course.id);
+                  const disabled = selectedPreset === "admin";
+                  return (
+                    <label
+                      key={course.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "0.75rem",
+                        padding: "0.7rem 0.9rem",
+                        borderRadius: "9px",
+                        background: checked ? "#fbf0f2" : "#faf8f4",
+                        border: `1px solid ${checked ? "#d9aeb8" : "#e8e0d6"}`,
+                        cursor: disabled ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={disabled}
+                          onChange={() => handleToggleCourse(course.id)}
+                          style={{ accentColor: "#6B0F24" }}
+                        />
+                        <div>
+                          <div style={{ fontWeight: 750, fontSize: "0.9rem", color: "#27211d" }}>
+                            {course.name}
+                          </div>
+                          <div style={{ fontSize: "0.76rem", color: "#6f665e" }}>
+                            {course.levelBadge}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: "0.72rem",
+                          fontWeight: 700,
+                          color: course.status === "live" ? "#15803d" : "#71614d",
+                        }}
+                      >
+                        {course.status === "live" ? "Live Slides" : "Coming Soon"}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Role Preset Selector */}
-            <div style={{ marginBottom: '1.5rem' }}>
-              <label style={{ display: 'block', fontSize: '0.9rem', fontWeight: 'bold', color: 'var(--text-primary)', marginBottom: '0.5rem' }}>
+            <div style={{ marginBottom: "1.25rem" }}>
+              <label
+                style={{
+                  display: "block",
+                  fontSize: "0.9rem",
+                  fontWeight: "bold",
+                  color: "#27211d",
+                  marginBottom: "0.45rem",
+                }}
+              >
                 Role Preset
               </label>
               <select
                 value={selectedPreset}
                 onChange={(e) => handlePresetChange(e.target.value)}
                 className={styles.input}
-                style={{ fontSize: '0.95rem' }}
+                style={{ fontSize: "0.92rem" }}
               >
-                {ROLE_PRESETS.map(preset => (
+                {ROLE_PRESETS.map((preset) => (
                   <option key={preset.id} value={preset.id}>
                     {preset.name} — {preset.description}
                   </option>
@@ -744,8 +1436,16 @@ export default function MembersDashboard() {
             </div>
 
             {/* Custom Role Title */}
-            <div style={{ marginBottom: '1.5rem' }}>
-              <label style={{ display: 'block', fontSize: '0.9rem', fontWeight: 'bold', color: 'var(--text-primary)', marginBottom: '0.5rem' }}>
+            <div style={{ marginBottom: "1.25rem" }}>
+              <label
+                style={{
+                  display: "block",
+                  fontSize: "0.9rem",
+                  fontWeight: "bold",
+                  color: "#27211d",
+                  marginBottom: "0.45rem",
+                }}
+              >
                 Role Badge / Title (Optional)
               </label>
               <input
@@ -755,47 +1455,55 @@ export default function MembersDashboard() {
                 placeholder="e.g. Store Manager, Competition Lead"
                 className={styles.input}
               />
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                This title will appear on their profile and dashboard badge.
-              </span>
             </div>
 
             {/* Granular Task Permissions Checklist */}
-            <div style={{ marginBottom: '2rem' }}>
-              <label style={{ display: 'block', fontSize: '0.9rem', fontWeight: 'bold', color: 'var(--text-primary)', marginBottom: '0.8rem' }}>
+            <div style={{ marginBottom: "1.5rem" }}>
+              <label
+                style={{
+                  display: "block",
+                  fontSize: "0.9rem",
+                  fontWeight: "bold",
+                  color: "#27211d",
+                  marginBottom: "0.65rem",
+                }}
+              >
                 Specific Admin Privileges
               </label>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                {PERMISSION_LIST.map(perm => {
-                  const isChecked = selectedPreset === "admin" || selectedPermissions.includes(perm.key);
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+                {PERMISSION_LIST.map((perm) => {
+                  const isChecked =
+                    selectedPreset === "admin" || selectedPermissions.includes(perm.key);
                   const isDisabled = selectedPreset === "admin";
 
                   return (
-                    <label 
+                    <label
                       key={perm.key}
                       style={{
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                        gap: '0.75rem',
-                        padding: '0.8rem',
-                        background: isChecked ? 'rgba(168, 85, 247, 0.08)' : 'rgba(255, 255, 255, 0.02)',
-                        border: isChecked ? '1px solid rgba(168, 85, 247, 0.4)' : '1px solid rgba(255, 255, 255, 0.06)',
-                        borderRadius: '8px',
-                        cursor: isDisabled ? 'not-allowed' : 'pointer'
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: "0.75rem",
+                        padding: "0.75rem",
+                        background: isChecked ? "rgba(107, 15, 36, 0.06)" : "#faf8f4",
+                        border: isChecked
+                          ? "1px solid rgba(107, 15, 36, 0.35)"
+                          : "1px solid #e8e0d6",
+                        borderRadius: "8px",
+                        cursor: isDisabled ? "not-allowed" : "pointer",
                       }}
                     >
-                      <input 
+                      <input
                         type="checkbox"
                         checked={isChecked}
                         disabled={isDisabled}
                         onChange={() => handleTogglePermission(perm.key)}
-                        style={{ marginTop: '0.2rem', accentColor: '#a855f7' }}
+                        style={{ marginTop: "0.2rem", accentColor: "#6B0F24" }}
                       />
                       <div>
-                        <div style={{ fontWeight: '600', color: isChecked ? '#fff' : 'var(--text-secondary)', fontSize: '0.9rem' }}>
+                        <div style={{ fontWeight: "700", color: "#27211d", fontSize: "0.88rem" }}>
                           {perm.label}
                         </div>
-                        <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
+                        <div style={{ fontSize: "0.78rem", color: "#6f665e", marginTop: "0.15rem" }}>
                           {perm.description}
                         </div>
                       </div>
@@ -805,18 +1513,18 @@ export default function MembersDashboard() {
               </div>
             </div>
 
-            {/* Modal Actions */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem' }}>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.75rem" }}>
               <button
                 type="button"
                 onClick={() => setEditingMember(null)}
                 style={{
-                  background: 'rgba(255, 255, 255, 0.1)',
-                  border: 'none',
-                  color: 'var(--text-primary)',
-                  padding: '0.8rem 1.5rem',
-                  borderRadius: '6px',
-                  cursor: 'pointer'
+                  background: "#f4f1eb",
+                  border: "1px solid #dfd7cc",
+                  color: "#27211d",
+                  padding: "0.7rem 1.25rem",
+                  borderRadius: "8px",
+                  cursor: "pointer",
+                  fontWeight: 600,
                 }}
               >
                 Cancel
@@ -825,12 +1533,448 @@ export default function MembersDashboard() {
                 type="button"
                 onClick={handleSaveRole}
                 disabled={isSavingRole}
-                className={styles.submitBtn}
-                style={{ padding: '0.8rem 1.5rem' }}
+                style={{
+                  background: "#6B0F24",
+                  border: "none",
+                  color: "#ffffff",
+                  padding: "0.7rem 1.35rem",
+                  borderRadius: "8px",
+                  cursor: "pointer",
+                  fontWeight: 700,
+                }}
               >
-                {isSavingRole ? "Saving..." : "Save Role & Permissions"}
+                {isSavingRole ? "Saving..." : "Save Access & Permissions"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Direct Offline Member Profile Creation Modal */}
+      {createModalOpen && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0, 0, 0, 0.72)",
+            backdropFilter: "blur(5px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1000,
+            padding: "1rem",
+          }}
+        >
+          <div
+            className="glass-panel"
+            style={{
+              maxWidth: "560px",
+              width: "100%",
+              maxHeight: "92vh",
+              overflowY: "auto",
+              padding: "1.75rem",
+              borderRadius: "14px",
+              background: "#ffffff",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                marginBottom: "1rem",
+              }}
+            >
+              <div>
+                <h2 style={{ fontSize: "1.35rem", color: "#27211d", margin: "0 0 0.25rem 0" }}>
+                  Create Member Profile &amp; Login
+                </h2>
+                <p style={{ color: "#6f665e", fontSize: "0.86rem", margin: 0 }}>
+                  For students who joined physically and need an Admin-issued Member ID &amp; login.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateModalOpen(false)}
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: "#6f665e",
+                  fontSize: "1.5rem",
+                  cursor: "pointer",
+                }}
+              >
+                &times;
+              </button>
+            </div>
+
+            {createdCredentials ? (
+              <div
+                style={{
+                  padding: "1.25rem",
+                  borderRadius: "12px",
+                  background: "#f0fdf4",
+                  border: "1px solid #86efac",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.75rem",
+                }}
+              >
+                <div style={{ fontWeight: 800, color: "#166534", fontSize: "1.05rem" }}>
+                  Member Profile Created ✓
+                </div>
+                <div style={{ fontSize: "0.88rem", color: "#14532d", lineHeight: 1.65 }}>
+                  <div>
+                    <strong>Member ID:</strong> {createdCredentials.memberCode}
+                  </div>
+                  <div>
+                    <strong>Name:</strong> {createdCredentials.name}
+                  </div>
+                  <div>
+                    <strong>Login Email:</strong> {createdCredentials.email}
+                  </div>
+                  <div>
+                    <strong>Password:</strong> {createdCredentials.password}
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: "0.65rem", marginTop: "0.4rem", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    onClick={handleCopyCredentials}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      padding: "0.6rem 1.05rem",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "#15803d",
+                      color: "#fff",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {copiedCreds ? <Check size={15} /> : <Copy size={15} />}
+                    <span>{copiedCreds ? "Copied Credentials!" : "Copy Login Credentials"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatedCredentials(null);
+                      setCreateForm({
+                        name: "",
+                        email: "",
+                        password: "",
+                        phone: "",
+                        gender: "Male",
+                        classLevel: "Class 5",
+                        institution: "",
+                        role: "member",
+                        allowedCourses: ["junior_explorers"],
+                      });
+                    }}
+                    style={{
+                      padding: "0.6rem 1rem",
+                      borderRadius: "8px",
+                      border: "1px solid #86efac",
+                      background: "#ffffff",
+                      color: "#166534",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Create Another
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCreateModalOpen(false)}
+                    style={{
+                      padding: "0.6rem 1rem",
+                      borderRadius: "8px",
+                      border: "1px solid #d1d5db",
+                      background: "#ffffff",
+                      color: "#374151",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      marginLeft: "auto",
+                    }}
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleCreateMemberSubmit}
+                style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}
+              >
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
+                  <div>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 700, color: "#27211d" }}>
+                      Full Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      className={styles.input}
+                      value={createForm.name}
+                      onChange={(e) =>
+                        setCreateForm((p) => ({ ...p, name: e.target.value }))
+                      }
+                      placeholder="Student Name"
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 700, color: "#27211d" }}>
+                      Phone Number
+                    </label>
+                    <input
+                      type="tel"
+                      className={styles.input}
+                      value={createForm.phone}
+                      onChange={(e) =>
+                        setCreateForm((p) => ({ ...p, phone: e.target.value }))
+                      }
+                      placeholder="+880 1XXX-XXXXXX"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: "0.78rem", fontWeight: 700, color: "#27211d" }}>
+                    Login Email *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    className={styles.input}
+                    value={createForm.email}
+                    onChange={(e) =>
+                      setCreateForm((p) => ({ ...p, email: e.target.value }))
+                    }
+                    placeholder="student@example.com"
+                  />
+                </div>
+
+                <div>
+                  <label style={{ fontSize: "0.78rem", fontWeight: 700, color: "#27211d" }}>
+                    Initial Login Password * (min 6 chars)
+                  </label>
+                  <div style={{ display: "flex", gap: "0.5rem" }}>
+                    <input
+                      type="text"
+                      required
+                      minLength={6}
+                      className={styles.input}
+                      value={createForm.password}
+                      onChange={(e) =>
+                        setCreateForm((p) => ({ ...p, password: e.target.value }))
+                      }
+                      placeholder="Enter or generate password"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleGeneratePassword}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                        padding: "0 0.9rem",
+                        borderRadius: "8px",
+                        border: "1px solid #dfd7cc",
+                        background: "#faf8f4",
+                        color: "#6b0f24",
+                        fontWeight: 700,
+                        fontSize: "0.8rem",
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      <KeyRound size={14} />
+                      <span>Generate</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
+                  <div>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 700, color: "#27211d" }}>
+                      Gender
+                    </label>
+                    <select
+                      className={styles.input}
+                      value={createForm.gender}
+                      onChange={(e) =>
+                        setCreateForm((p) => ({ ...p, gender: e.target.value }))
+                      }
+                    >
+                      {GENDER_OPTIONS.map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 700, color: "#27211d" }}>
+                      Class / Level
+                    </label>
+                    <select
+                      className={styles.input}
+                      value={createForm.classLevel}
+                      onChange={(e) =>
+                        setCreateForm((p) => ({ ...p, classLevel: e.target.value }))
+                      }
+                    >
+                      {CLASS_LEVEL_OPTIONS.map((cls) => (
+                        <option key={cls} value={cls}>
+                          {cls}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: "0.75rem" }}>
+                  <div>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 700, color: "#27211d" }}>
+                      School / Institution Name
+                    </label>
+                    <input
+                      type="text"
+                      className={styles.input}
+                      value={createForm.institution}
+                      onChange={(e) =>
+                        setCreateForm((p) => ({ ...p, institution: e.target.value }))
+                      }
+                      placeholder="e.g., Heritage School"
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 700, color: "#27211d" }}>
+                      Portal Role
+                    </label>
+                    <select
+                      className={styles.input}
+                      value={createForm.role}
+                      onChange={(e) =>
+                        setCreateForm((p) => ({
+                          ...p,
+                          role: e.target.value as "member" | "admin",
+                        }))
+                      }
+                    >
+                      <option value="member">Active Member</option>
+                      <option value="admin">Admin</option>
+                    </select>
+                  </div>
+                </div>
+
+                {createForm.role === "member" && (
+                  <div
+                    style={{
+                      padding: "0.75rem 0.9rem",
+                      borderRadius: "9px",
+                      background: "#faf8f4",
+                      border: "1px solid #e8e0d6",
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: "0.78rem",
+                        fontWeight: 800,
+                        color: "#6b0f24",
+                        marginBottom: "0.45rem",
+                      }}
+                    >
+                      Grant Course Access:
+                    </div>
+                    <div style={{ display: "flex", gap: "0.9rem", flexWrap: "wrap" }}>
+                      {CURRICULUM_COURSES.map((course) => {
+                        const checked = createForm.allowedCourses.includes(course.id);
+                        return (
+                          <label
+                            key={course.id}
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "6px",
+                              fontSize: "0.84rem",
+                              fontWeight: 650,
+                              cursor: "pointer",
+                              color: "#27211d",
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setCreateForm((prev) => ({
+                                  ...prev,
+                                  allowedCourses: checked
+                                    ? prev.allowedCourses.filter((c) => c !== course.id)
+                                    : [...prev.allowedCourses, course.id],
+                                }))
+                              }
+                              style={{ accentColor: "#6B0F24" }}
+                            />
+                            <span>{course.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {createError && (
+                  <div
+                    style={{
+                      padding: "0.65rem 0.85rem",
+                      borderRadius: "8px",
+                      background: "#fef2f2",
+                      border: "1px solid #fca5a5",
+                      color: "#991b1b",
+                      fontSize: "0.84rem",
+                    }}
+                  >
+                    {createError}
+                  </div>
+                )}
+
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.65rem", marginTop: "0.35rem" }}>
+                  <button
+                    type="button"
+                    onClick={() => setCreateModalOpen(false)}
+                    style={{
+                      padding: "0.65rem 1.15rem",
+                      borderRadius: "8px",
+                      border: "1px solid #dfd7cc",
+                      background: "#f4f1eb",
+                      color: "#27211d",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={createBusy}
+                    style={{
+                      padding: "0.65rem 1.3rem",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "#6B0F24",
+                      color: "#ffffff",
+                      fontWeight: 750,
+                      cursor: createBusy ? "wait" : "pointer",
+                    }}
+                  >
+                    {createBusy ? "Creating Account..." : "Create Profile & Login"}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

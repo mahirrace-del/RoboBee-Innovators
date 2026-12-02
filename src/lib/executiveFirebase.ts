@@ -31,6 +31,10 @@ const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db: Firestore = getFirestore(app, "robobee-db");
 
+export function getAgentDb(): Firestore {
+  return db;
+}
+
 let authPromise: Promise<UserCredential> | null = null;
 
 /**

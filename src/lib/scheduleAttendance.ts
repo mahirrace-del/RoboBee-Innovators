@@ -120,7 +120,7 @@ export function calculateScheduleProgression(sessions: ScheduledClassSession[]) 
 
   // Fallback: If no upcoming session exists, suggest the next lesson after the last completed one
   let suggestedNextLesson: RoboticsLesson =
-    ALL_ROBOTICS_LESSONS.find((l) => l.id === "beg-01") || ALL_ROBOTICS_LESSONS[0];
+    ALL_ROBOTICS_LESSONS.find((l) => l.id === "je-m1-c01") || ALL_ROBOTICS_LESSONS[0];
   if (lastCompletedSession?.lessonId) {
     const lastIdx = ALL_ROBOTICS_LESSONS.findIndex(l => l.id === lastCompletedSession.lessonId);
     if (lastIdx >= 0 && lastIdx < ALL_ROBOTICS_LESSONS.length - 1) {

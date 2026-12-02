@@ -12,15 +12,22 @@ import {
   RotateCcw,
   Shield,
   Trash2,
+  Unlock,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import {
   CURRICULUM_COURSES,
+  CourseTrack,
   CurriculumClass,
   getAllClassesFlat,
   getClassById,
   getLiveClasses,
 } from "@/lib/curriculumData";
+import {
+  setUnlockedClassIds,
+  subscribeUnlockedClasses,
+  toggleClassUnlock,
+} from "@/lib/curriculumAccess";
 import {
   SlideQuestion,
   deleteSlideQuestion,
@@ -41,6 +48,8 @@ export default function AdminCurriculumHubPage() {
   const [classFilter, setClassFilter] = useState<string>("all");
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [unlockedClassIds, setUnlockedClassIdsState] = useState<string[]>([]);
+  const [unlockBusyId, setUnlockBusyId] = useState<string | null>(null);
 
   // Live slide projector overlay (jumps directly to the student's exact slide!)
   const [projectorState, setProjectorState] = useState<{
@@ -50,9 +59,15 @@ export default function AdminCurriculumHubPage() {
 
   useEffect(() => {
     if (!hasAccess) return;
-    const unsub = subscribeAllSlideQuestions((items) => setQuestions(items));
-    return () => unsub();
+    const unsubQ = subscribeAllSlideQuestions((items) => setQuestions(items));
+    const unsubUnlock = subscribeUnlockedClasses((ids) => setUnlockedClassIdsState(ids));
+    return () => {
+      unsubQ();
+      unsubUnlock();
+    };
   }, [hasAccess]);
+
+  const unlockedSet = useMemo(() => new Set(unlockedClassIds), [unlockedClassIds]);
 
   const liveClasses = useMemo(() => getLiveClasses(), []);
   const allClasses = useMemo(() => getAllClassesFlat(), []);
@@ -102,6 +117,52 @@ export default function AdminCurriculumHubPage() {
     }
   };
 
+  const actorName = userData?.name || "Mahir Rahman";
+
+  const handleToggleClassUnlock = async (classId: string) => {
+    setUnlockBusyId(classId);
+    try {
+      await toggleClassUnlock(classId, unlockedClassIds, actorName);
+    } finally {
+      setUnlockBusyId(null);
+    }
+  };
+
+  const handleUnlockNextInCourse = async (course: CourseTrack) => {
+    const courseLiveClasses = course.months
+      .flatMap((m) => m.classes)
+      .filter((c) => c.status === "live");
+    const nextLocked = courseLiveClasses.find((c) => !unlockedSet.has(c.id));
+    if (!nextLocked) return;
+    setUnlockBusyId(`course_${course.id}`);
+    try {
+      await setUnlockedClassIds([...unlockedClassIds, nextLocked.id], actorName);
+    } finally {
+      setUnlockBusyId(null);
+    }
+  };
+
+  const handleSetAllInCourse = async (course: CourseTrack, unlock: boolean) => {
+    const courseLiveIds = course.months
+      .flatMap((m) => m.classes)
+      .filter((c) => c.status === "live")
+      .map((c) => c.id);
+    if (courseLiveIds.length === 0) return;
+    if (!unlock && !window.confirm(`Lock all ${courseLiveIds.length} classes in ${course.name} for members?`)) {
+      return;
+    }
+    setUnlockBusyId(`course_${course.id}`);
+    try {
+      const courseIdSet = new Set(courseLiveIds);
+      const nextIds = unlock
+        ? [...unlockedClassIds, ...courseLiveIds]
+        : unlockedClassIds.filter((id) => !courseIdSet.has(id));
+      await setUnlockedClassIds(nextIds, actorName);
+    } finally {
+      setUnlockBusyId(null);
+    }
+  };
+
   return (
     <div className={styles.page}>
       {/* Header */}
@@ -130,8 +191,8 @@ export default function AdminCurriculumHubPage() {
           <span className={styles.statLabel}>Solved in Class</span>
         </div>
         <div className={styles.statCard}>
-          <span className={styles.statValue}>{liveClasses.length}</span>
-          <span className={styles.statLabel}>Live Published Classes</span>
+          <span className={styles.statValue}>{unlockedClassIds.length} / {liveClasses.length}</span>
+          <span className={styles.statLabel}>Classes Unlocked for Members</span>
         </div>
         <div className={styles.statCard}>
           <span className={styles.statValue}>{totalLiveSlides}</span>
@@ -157,7 +218,7 @@ export default function AdminCurriculumHubPage() {
             onClick={() => setActiveTab("catalog")}
           >
             <Layers size={16} />
-            <span>Courses &amp; Slide Decks</span>
+            <span>Courses &amp; Class Unlocks</span>
           </button>
         </div>
 
@@ -328,13 +389,47 @@ export default function AdminCurriculumHubPage() {
                   <p style={{ margin: "4px 0 0", fontSize: "0.84rem", color: "#52525b" }}>
                     {course.durationLabel} •{" "}
                     {course.status === "live"
-                      ? `${course.months.filter((m) => m.status === "live").length} of ${course.months.length} sets live`
+                      ? `${course.months.flatMap((m) => m.classes).filter((c) => c.status === "live" && unlockedSet.has(c.id)).length} of ${course.months.flatMap((m) => m.classes).filter((c) => c.status === "live").length} classes unlocked for members`
                       : "Track Ready (No Content Uploaded Yet)"}
                   </p>
                 </div>
-                <span className={course.status === "live" ? styles.statusSolved : styles.statusOpen}>
-                  {course.status === "live" ? "Live Track" : "Upcoming Track"}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  {course.status === "live" && (
+                    <>
+                      <button
+                        type="button"
+                        className={styles.solveBtn}
+                        disabled={
+                          unlockBusyId === `course_${course.id}` ||
+                          !course.months.flatMap((m) => m.classes).some((c) => c.status === "live" && !unlockedSet.has(c.id))
+                        }
+                        onClick={() => handleUnlockNextInCourse(course)}
+                      >
+                        <Unlock size={13} />
+                        <span>Unlock Next Class</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.secondaryBtn}
+                        disabled={unlockBusyId === `course_${course.id}`}
+                        onClick={() => handleSetAllInCourse(course, true)}
+                      >
+                        Unlock All
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.dangerBtn}
+                        disabled={unlockBusyId === `course_${course.id}`}
+                        onClick={() => handleSetAllInCourse(course, false)}
+                      >
+                        Lock All
+                      </button>
+                    </>
+                  )}
+                  <span className={course.status === "live" ? styles.statusSolved : styles.statusOpen}>
+                    {course.status === "live" ? "Live Track" : "Upcoming Track"}
+                  </span>
+                </div>
               </div>
 
               <div className={styles.monthGrid}>
@@ -342,7 +437,7 @@ export default function AdminCurriculumHubPage() {
                   <div key={month.id} className={styles.monthMiniCard}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                       <strong style={{ color: "#18181b", fontSize: "0.94rem" }}>
-                        {month.label}: {month.title}
+                        {month.label}: {month.shortTitle}
                       </strong>
                       <span className={month.status === "live" ? styles.statusSolved : styles.statusOpen}>
                         {month.status === "live" ? "LIVE" : "Ready Soon"}
@@ -358,6 +453,7 @@ export default function AdminCurriculumHubPage() {
                         const clsOpenQs = questions.filter(
                           (q) => q.classId === cls.id && q.status === "open"
                         ).length;
+                        const isClassUnlocked = unlockedSet.has(cls.id);
                         return (
                           <div key={cls.id} className={styles.classMiniRow}>
                             <div>
@@ -383,14 +479,38 @@ export default function AdminCurriculumHubPage() {
                             </div>
 
                             {cls.status === "live" && cls.slideCount > 0 ? (
-                              <button
-                                type="button"
-                                className={styles.projectSlideBtn}
-                                onClick={() => setProjectorState({ classData: cls, slideNum: 1 })}
-                              >
-                                <Eye size={13} />
-                                <span>Present</span>
-                              </button>
+                              <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                <button
+                                  type="button"
+                                  disabled={unlockBusyId === cls.id}
+                                  onClick={() => handleToggleClassUnlock(cls.id)}
+                                  className={isClassUnlocked ? styles.statusSolved : styles.statusOpen}
+                                  style={{
+                                    border: isClassUnlocked ? "1px solid #86efac" : "1px solid #f59e0b",
+                                    cursor: "pointer",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: 4,
+                                    padding: "4px 9px",
+                                  }}
+                                  title={
+                                    isClassUnlocked
+                                      ? "Unlocked for authorized members (click to lock)"
+                                      : "Locked for members until physical class happens (click to unlock)"
+                                  }
+                                >
+                                  {isClassUnlocked ? <Unlock size={12} /> : <Lock size={12} />}
+                                  <span>{isClassUnlocked ? "Unlocked" : "Locked — Unlock"}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className={styles.projectSlideBtn}
+                                  onClick={() => setProjectorState({ classData: cls, slideNum: 1 })}
+                                >
+                                  <Eye size={13} />
+                                  <span>Present</span>
+                                </button>
+                              </div>
                             ) : (
                               <span style={{ fontSize: "0.74rem", color: "#71717a", fontWeight: 600 }}>
                                 Queued

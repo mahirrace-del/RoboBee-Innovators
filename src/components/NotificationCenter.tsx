@@ -25,6 +25,8 @@ import {
   X,
   Sparkles,
   Calendar,
+  UserPlus,
+  Smartphone,
 } from "lucide-react";
 import styles from "./NotificationCenter.module.css";
 import {
@@ -69,6 +71,18 @@ function playNotificationChime() {
   }
 }
 
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = window.atob(base64);
+  const buffer = new ArrayBuffer(rawData.length);
+  const outputArray = new Uint8Array(buffer);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
 export function NotificationCenter() {
   const { user, role } = useAuth();
   const router = useRouter();
@@ -77,10 +91,105 @@ export function NotificationCenter() {
   const [filter, setFilter] = useState<"all" | "unread">("all");
   const [allNotifications, setAllNotifications] = useState<PortalNotification[]>([]);
   const [toasts, setToasts] = useState<PortalNotification[]>([]);
+  const [pushStatus, setPushStatus] = useState<"idle" | "enabled" | "unsupported" | "denied" | "busy">("idle");
+  const [pushNotice, setPushNotice] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const swRegRef = useRef<ServiceWorkerRegistration | null>(null);
 
   const initialLoadDoneRef = useRef(false);
   const seenToastIdsRef = useRef<Set<string>>(new Set());
+
+  // Register Service Worker & detect existing Mobile/Browser Push subscription for Admins
+  useEffect(() => {
+    if (!user || role !== "admin" || typeof window === "undefined") return;
+    if (!("Notification" in window) || !("serviceWorker" in navigator)) {
+      setPushStatus("unsupported");
+      return;
+    }
+
+    if (Notification.permission === "denied") {
+      setPushStatus("denied");
+    }
+
+    navigator.serviceWorker
+      .register("/sw.js")
+      .then(async (reg) => {
+        swRegRef.current = reg;
+        if ("pushManager" in reg) {
+          const existing = await reg.pushManager.getSubscription();
+          if (existing && Notification.permission === "granted") {
+            setPushStatus("enabled");
+          }
+        }
+      })
+      .catch(() => {});
+  }, [user, role]);
+
+  const handleEnableMobilePush = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!user || role !== "admin" || typeof window === "undefined") return;
+    if (!("Notification" in window) || !("serviceWorker" in navigator)) {
+      setPushNotice("This browser does not support push notifications.");
+      return;
+    }
+
+    setPushStatus("busy");
+    setPushNotice(null);
+
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        setPushStatus("denied");
+        setPushNotice("Permission denied. Allow notifications in browser settings.");
+        return;
+      }
+
+      const reg = swRegRef.current || (await navigator.serviceWorker.register("/sw.js"));
+      swRegRef.current = reg;
+
+      if ("pushManager" in reg) {
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          const keyRes = await fetch("/api/push/public-key");
+          const keyJson = await keyRes.json();
+          if (!keyRes.ok || !keyJson?.publicKey) {
+            throw new Error(keyJson?.error || "Could not load push key.");
+          }
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(keyJson.publicKey),
+          });
+        }
+
+        const idToken = await user.getIdToken();
+        const saveRes = await fetch("/api/push/subscribe", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ subscription: sub.toJSON() }),
+        });
+        if (!saveRes.ok) {
+          const errJson = await saveRes.json().catch(() => ({}));
+          throw new Error(errJson?.error || "Failed to save mobile subscription.");
+        }
+      }
+
+      setPushStatus("enabled");
+      setPushNotice("Mobile alerts enabled for new recruitment applications!");
+      reg.showNotification("RoboBee Alerts Active", {
+        body: "You will now receive alerts on this device whenever someone applies.",
+        icon: "/icon.png",
+        badge: "/icon.png",
+        tag: "robobee-test-ready",
+      }).catch(() => {});
+    } catch (err: any) {
+      console.error("Enable mobile push error:", err);
+      setPushStatus("idle");
+      setPushNotice(err?.message || "Could not enable push alerts.");
+    }
+  };
 
   const addToast = (notif: PortalNotification) => {
     setToasts((prev) => {
@@ -133,7 +242,9 @@ export function NotificationCenter() {
           // Member sees: notifications targeted to their email OR open "GENERAL" broadcasts
           const isTargetedToMe = target === userEmail;
           const isGeneral = target === "general";
-          const isAdminView = role === "admin" && data.type === "task_review";
+          const isAdminView =
+            role === "admin" &&
+            (data.type === "task_review" || data.type === "recruitment_application");
 
           if (isTargetedToMe || isGeneral || isAdminView) {
             list.push({
@@ -182,7 +293,9 @@ export function NotificationCenter() {
               const target = String(data.recipientEmail || "").toLowerCase().trim();
               const isTargetedToMe = target === userEmail;
               const isGeneral = target === "general";
-              const isAdminView = role === "admin" && data.type === "task_review";
+              const isAdminView =
+                role === "admin" &&
+                (data.type === "task_review" || data.type === "recruitment_application");
 
               if ((isTargetedToMe || isGeneral || isAdminView) && !seenToastIdsRef.current.has(d.id)) {
                 seenToastIdsRef.current.add(d.id);
@@ -203,6 +316,26 @@ export function NotificationCenter() {
                 };
                 addToast(notifItem);
                 playNotificationChime();
+                if (
+                  role === "admin" &&
+                  data.type === "recruitment_application" &&
+                  typeof window !== "undefined" &&
+                  "Notification" in window &&
+                  Notification.permission === "granted" &&
+                  swRegRef.current
+                ) {
+                  swRegRef.current
+                    .showNotification(notifItem.title, {
+                      body: notifItem.message,
+                      icon: "/icon.png",
+                      badge: "/icon.png",
+                      tag: data.metadata?.applicantUid
+                        ? `recruit-${data.metadata.applicantUid}`
+                        : `recruit-${d.id}`,
+                      data: { url: notifItem.link || "/dashboard/members?tab=recruitment" },
+                    })
+                    .catch(() => {});
+                }
               }
             }
           });
@@ -344,6 +477,15 @@ export function NotificationCenter() {
             <Calendar size={17} />
           </div>
         );
+      case "recruitment_application":
+        return (
+          <div
+            className={styles.iconBox}
+            style={{ background: "rgba(217, 119, 6, 0.15)", color: "#b45309" }}
+          >
+            <UserPlus size={17} />
+          </div>
+        );
       default:
         return (
           <div
@@ -370,6 +512,8 @@ export function NotificationCenter() {
         return "Task Updated";
       case "schedule_alert":
         return "Schedule Alert";
+      case "recruitment_application":
+        return "Recruitment";
       default:
         return "Notification";
     }
@@ -387,6 +531,8 @@ export function NotificationCenter() {
         return <CheckCircle2 size={13} />;
       case "schedule_alert":
         return <Calendar size={13} />;
+      case "recruitment_application":
+        return <UserPlus size={13} />;
       default:
         return <Bell size={13} />;
     }
@@ -463,6 +609,47 @@ export function NotificationCenter() {
                   Unread ({unreadCount})
                 </button>
               </div>
+
+              {role === "admin" && pushStatus !== "unsupported" && (
+                <div style={{ marginTop: "0.6rem", display: "flex", flexDirection: "column", gap: "0.3rem" }}>
+                  <button
+                    type="button"
+                    onClick={handleEnableMobilePush}
+                    disabled={pushStatus === "busy"}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: "0.4rem",
+                      width: "100%",
+                      padding: "0.42rem 0.75rem",
+                      borderRadius: "8px",
+                      fontSize: "0.75rem",
+                      fontWeight: 700,
+                      cursor: pushStatus === "busy" ? "wait" : "pointer",
+                      background: pushStatus === "enabled" ? "#eaf4ec" : "#fbf0f2",
+                      color: pushStatus === "enabled" ? "#166534" : "#84243a",
+                      border: `1px solid ${pushStatus === "enabled" ? "#bbf7d0" : "#ead0d5"}`,
+                    }}
+                  >
+                    <Smartphone size={14} />
+                    <span>
+                      {pushStatus === "enabled"
+                        ? "Mobile Push Alerts On ✓ (Tap to Refresh)"
+                        : pushStatus === "busy"
+                        ? "Enabling Mobile Alerts…"
+                        : pushStatus === "denied"
+                        ? "Notifications Blocked in Browser"
+                        : "Enable Mobile Push Alerts"}
+                    </span>
+                  </button>
+                  {pushNotice && (
+                    <span style={{ fontSize: "0.7rem", color: "#52525b", textAlign: "center" }}>
+                      {pushNotice}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* List */}
@@ -593,7 +780,13 @@ export function NotificationCenter() {
                     }}
                     className={styles.toastViewBtn}
                   >
-                    <span>{toast.type === "schedule_alert" ? "View Schedule" : "View Task"}</span>
+                    <span>
+                      {toast.type === "recruitment_application"
+                        ? "Review Application"
+                        : toast.type === "schedule_alert"
+                        ? "View Schedule"
+                        : "View Task"}
+                    </span>
                     <ExternalLink size={12} />
                   </button>
                   <span className={styles.toastTime}>

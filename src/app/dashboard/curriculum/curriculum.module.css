@@ -110,9 +110,11 @@
 }
 
 .badgeLive,
+.badgeLocked,
 .badgeUpcoming {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   min-height: 22px;
   padding: 2px 9px;
   border-radius: 999px;
@@ -124,6 +126,12 @@
 .badgeLive {
   color: #286044;
   background: #eaf4ec;
+}
+
+.badgeLocked {
+  color: #84243a;
+  background: #fbf0f2;
+  border: 1px solid #ead0d5;
 }
 
 .badgeUpcoming {
@@ -384,6 +392,20 @@
 
 .emptyStage p {
   margin: 0;
+  max-width: 480px;
+  line-height: 1.55;
+}
+
+.lockedGateIcon {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: #fbf0f2;
+  border: 1px solid #ead0d5;
+  color: var(--class-red);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 @media (max-width: 900px) {

@@ -27,25 +27,49 @@ import { ProtectedSlideViewer } from "@/components/curriculum/ProtectedSlideView
 import styles from "./admin-attendance.module.css";
 import { 
   Calendar, CheckCircle, Clock, Users, Trash2, 
-  Play, Radio, Tv, Search, Plus, Sparkles, BookOpen, AlertCircle, ArrowRight
+  Play, Radio, Tv, Search, Plus, Sparkles, BookOpen, AlertCircle, ArrowRight, Lock, Unlock
 } from "lucide-react";
+import { subscribeUnlockedClasses, toggleClassUnlock } from "@/lib/curriculumAccess";
+
+function formatLocalDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function getRelativePastFriday(daysOffset = 0): string {
+  const d = new Date();
+  const day = d.getDay();
+  const diffToLastFriday = day >= 5 ? day - 5 : day + 2;
+  d.setDate(d.getDate() - (diffToLastFriday === 0 ? 7 : diffToLastFriday) + daysOffset);
+  return formatLocalDate(d);
+}
 
 export default function AdminAttendancePage() {
-  const { role, canManage } = useAuth();
+  const { role, canManage, userData } = useAuth();
   const canAccess = role === "admin" || canManage("manage_attendance");
 
   const [sessions, setSessions] = useState<ScheduledClassSession[]>([]);
   const [members, setMembers] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'sessions' | 'matrix'>('sessions');
+  const [unlockedClassIds, setUnlockedClassIds] = useState<string[]>([]);
 
-  // Form State for Scheduling a Class
-  const [selectedLessonId, setSelectedLessonId] = useState<string>("beg-01");
+  // Form State for Scheduling a Class (Supports both Future and Earlier Past Dates!)
+  const [selectedLessonId, setSelectedLessonId] = useState<string>(() => ALL_ROBOTICS_LESSONS[0]?.id || "je-m1-c01");
   const [customTitle, setCustomTitle] = useState<string>("");
   const [newDate, setNewDate] = useState<string>(() => getDefaultNextClassDate().dateStr);
   const [newTime, setNewTime] = useState<string>(() => getDefaultNextClassDate().timeStr);
+  const [newStatus, setNewStatus] = useState<'upcoming' | 'active' | 'completed'>('upcoming');
   const [location, setLocation] = useState<string>("RoboBEE Lab (Kids Den Int. Preschool)");
   const [isCreating, setIsCreating] = useState<boolean>(false);
   const [isScheduleOpen, setIsScheduleOpen] = useState<boolean>(false);
+
+  // Inline Date Editing State on Existing Sessions
+  const [editingDateSessionId, setEditingDateSessionId] = useState<string | null>(null);
+  const [editDateValue, setEditDateValue] = useState<string>("");
+
+  const todayStr = formatLocalDate(new Date());
 
   // Active Session Attendance Taking
   const [activeAttendanceSession, setActiveAttendanceSession] = useState<ScheduledClassSession | null>(null);
@@ -92,9 +116,12 @@ export default function AdminAttendancePage() {
       setMembers(activeMembers);
     });
 
+    const unsubUnlock = subscribeUnlockedClasses((ids) => setUnlockedClassIds(ids));
+
     return () => {
       unsubSessions();
       unsubUsers();
+      unsubUnlock();
     };
   }, [canAccess]);
 
@@ -163,7 +190,7 @@ export default function AdminAttendancePage() {
         finalTitle = "Robotics Workshop Session";
       }
 
-      await addDoc(collection(db, "sessions"), {
+      const docRef = await addDoc(collection(db, "sessions"), {
         lessonId: selectedLessonId === "custom" ? "" : selectedLessonId,
         lessonCode: finalCode,
         title: finalTitle,
@@ -171,12 +198,28 @@ export default function AdminAttendancePage() {
         date: newDate,
         time: newTime,
         durationMinutes: duration,
-        status: "upcoming",
+        status: newStatus,
         instructor: "RoboBEE Faculty",
         location: location,
         attendees: [],
         createdAt: serverTimestamp()
       });
+
+      const createdSession: ScheduledClassSession = {
+        id: docRef.id,
+        lessonId: selectedLessonId === "custom" ? "" : selectedLessonId,
+        lessonCode: finalCode,
+        title: finalTitle,
+        courseTier: finalTier,
+        date: newDate,
+        time: newTime,
+        durationMinutes: duration,
+        status: newStatus,
+        instructor: "RoboBEE Faculty",
+        location: location,
+        attendees: [],
+        notes: "",
+      };
 
       // Suggest the next lesson in sequence for the next form entry
       if (currentSelectedLesson) {
@@ -187,12 +230,44 @@ export default function AdminAttendancePage() {
       }
       setCustomTitle("");
       setIsScheduleOpen(false);
-      alert(`Successfully scheduled: ${finalTitle} on ${newDate}!`);
+      if (newStatus === "completed" || newDate <= todayStr) {
+        handleOpenAttendance(createdSession);
+      } else {
+        alert(`Successfully scheduled: ${finalTitle} on ${newDate}!`);
+      }
     } catch (error) {
       console.error("Error creating session:", error);
       alert("Failed to schedule class session.");
     } finally {
       setIsCreating(false);
+    }
+  };
+
+  const handleDateInputChange = (dateVal: string) => {
+    setNewDate(dateVal);
+    if (dateVal && dateVal < todayStr) {
+      setNewStatus("completed");
+    } else if (dateVal && dateVal > todayStr && newStatus === "completed") {
+      setNewStatus("upcoming");
+    }
+  };
+
+  const handleSaveEditedDate = async (session: ScheduledClassSession) => {
+    if (!editDateValue) return;
+    try {
+      const updates: Record<string, any> = {
+        date: editDateValue,
+        updatedAt: serverTimestamp(),
+      };
+      if (editDateValue < todayStr && session.status === "upcoming") {
+        updates.status = "completed";
+      }
+      await updateDoc(doc(db, "sessions", session.id), updates);
+      setEditingDateSessionId(null);
+      setEditDateValue("");
+    } catch (err) {
+      console.error("Failed to update session date:", err);
+      alert("Failed to update session date.");
     }
   };
 
@@ -205,7 +280,7 @@ export default function AdminAttendancePage() {
       const uncompletedLessons = ALL_ROBOTICS_LESSONS.filter(l => !scheduledLessonIds.has(l.id));
 
       if (uncompletedLessons.length === 0) {
-        alert("All 38 curriculum classes are already scheduled!");
+        alert(`All ${ALL_ROBOTICS_LESSONS.length} curriculum classes are already scheduled!`);
         return;
       }
 
@@ -398,8 +473,8 @@ export default function AdminAttendancePage() {
             Class Schedule &amp; Attendance Command
           </h1>
           <p className={styles.subtitle}>
-            Seamlessly connect the RoboBEE 36-lesson curriculum with scheduled lab sessions.
-            Track member attendance, monitor completed classes, and preview upcoming lessons.
+            Seamlessly connect the RoboBEE {ALL_ROBOTICS_LESSONS.length}-lesson curriculum with scheduled or past lab sessions.
+            Record attendance for earlier classes, monitor completed classes, and unlock slides right after class.
           </p>
         </div>
 
@@ -582,7 +657,7 @@ export default function AdminAttendancePage() {
                   Curriculum Progress
                 </div>
                 <div style={{ fontSize: '2rem', fontWeight: 900, color: 'var(--text-primary)' }}>
-                  {progression.completedSessions.length} / 36
+                  {progression.completedSessions.length} / {ALL_ROBOTICS_LESSONS.length}
                 </div>
                 <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
                   Classes Conducted &amp; Attendance Recorded
@@ -606,9 +681,54 @@ export default function AdminAttendancePage() {
                   <Plus size={18} color="#9c6f18" />
                   Schedule a Class from Curriculum
                 </h2>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '1.25rem' }}>
-                  Choose a lesson from the 36-class masterclass curriculum. Details and estimated duration will auto-populate.
+                <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '1rem' }}>
+                  Schedule an upcoming class OR choose an earlier date if the class was already held physically.
                 </p>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', marginBottom: '1rem' }}>
+                  {[
+                    {
+                      label: "Last Friday",
+                      date: getRelativePastFriday(0),
+                      status: "completed" as const,
+                    },
+                    {
+                      label: "Yesterday",
+                      date: (() => {
+                        const d = new Date();
+                        d.setDate(d.getDate() - 1);
+                        return formatLocalDate(d);
+                      })(),
+                      status: "completed" as const,
+                    },
+                    {
+                      label: "Today",
+                      date: todayStr,
+                      status: "active" as const,
+                    },
+                    {
+                      label: "Next Friday",
+                      date: getDefaultNextClassDate().dateStr,
+                      status: "upcoming" as const,
+                    },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setNewDate(preset.date);
+                        setNewStatus(preset.status);
+                      }}
+                      className={styles.statusToggleBtn}
+                      style={{
+                        borderColor: newDate === preset.date ? "#9c6f18" : undefined,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {preset.label} ({preset.date})
+                    </button>
+                  ))}
+                </div>
 
                 <form onSubmit={handleScheduleClass}>
                   <div className={styles.inputGroup}>
@@ -669,15 +789,15 @@ export default function AdminAttendancePage() {
                     </div>
                   )}
 
-                  {/* Date, Time, Location Row */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
+                  {/* Date, Time, Status, Location Row */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
                     <div className={styles.inputGroup} style={{ marginBottom: 0 }}>
-                      <label className={styles.inputLabel}>Date</label>
+                      <label className={styles.inputLabel}>Date (Past or Future)</label>
                       <input
                         type="date"
                         required
                         value={newDate}
-                        onChange={e => setNewDate(e.target.value)}
+                        onChange={e => handleDateInputChange(e.target.value)}
                         className={styles.inputField}
                       />
                     </div>
@@ -694,6 +814,19 @@ export default function AdminAttendancePage() {
                     </div>
 
                     <div className={styles.inputGroup} style={{ marginBottom: 0 }}>
+                      <label className={styles.inputLabel}>Session Status</label>
+                      <select
+                        value={newStatus}
+                        onChange={(e) => setNewStatus(e.target.value as 'upcoming' | 'active' | 'completed')}
+                        className={styles.inputField}
+                      >
+                        <option value="upcoming">Upcoming (Scheduled)</option>
+                        <option value="active">Active (Live Now)</option>
+                        <option value="completed">Completed (Already Held)</option>
+                      </select>
+                    </div>
+
+                    <div className={styles.inputGroup} style={{ marginBottom: 0 }}>
                       <label className={styles.inputLabel}>Location / Room</label>
                       <input
                         type="text"
@@ -704,13 +837,34 @@ export default function AdminAttendancePage() {
                     </div>
                   </div>
 
+                  {newDate && newDate < todayStr && (
+                    <div
+                      style={{
+                        padding: "0.7rem 0.95rem",
+                        borderRadius: "8px",
+                        background: "rgba(16, 185, 129, 0.1)",
+                        border: "1px solid rgba(16, 185, 129, 0.35)",
+                        color: "#065f46",
+                        fontSize: "0.82rem",
+                        fontWeight: 600,
+                        marginBottom: "1rem",
+                      }}
+                    >
+                      Earlier date selected ({newDate}) — this session will save as <strong>Completed</strong> and immediately open the attendance checklist so you can mark who attended.
+                    </div>
+                  )}
+
                   <button
                     type="submit"
                     disabled={isCreating}
                     className={styles.takeBtn}
                     style={{ width: '100%', justifyContent: 'center', padding: '0.8rem', fontSize: '0.95rem' }}
                   >
-                    {isCreating ? "Scheduling Session..." : "+ Schedule Class Session"}
+                    {isCreating
+                      ? "Saving Session..."
+                      : newStatus === "completed" || newDate <= todayStr
+                      ? "+ Record Session & Open Attendance"
+                      : "+ Schedule Class Session"}
                   </button>
                 </form>
               </div>}
@@ -768,6 +922,37 @@ export default function AdminAttendancePage() {
                                 👥 {attendanceCount} / {members.length} Present
                               </span>
                             </div>
+
+                            {editingDateSessionId === session.id && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.6rem', flexWrap: 'wrap' }}>
+                                <input
+                                  type="date"
+                                  value={editDateValue}
+                                  onChange={(e) => setEditDateValue(e.target.value)}
+                                  className={styles.inputField}
+                                  style={{ width: 'auto', padding: '0.35rem 0.6rem', fontSize: '0.82rem' }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveEditedDate(session)}
+                                  className={styles.takeBtn}
+                                  style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
+                                >
+                                  Save Date
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingDateSessionId(null);
+                                    setEditDateValue("");
+                                  }}
+                                  className={styles.statusToggleBtn}
+                                  style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem' }}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            )}
                           </div>
 
                           <div className={styles.sessionActions}>
@@ -780,16 +965,65 @@ export default function AdminAttendancePage() {
                               {attendanceCount > 0 ? 'Edit Attendance' : 'Take Attendance'}
                             </button>
 
-                            {/* Projector Trigger */}
+                            {/* Quick Change Date (supports backdating existing sessions) */}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingDateSessionId(session.id);
+                                setEditDateValue(session.date || todayStr);
+                              }}
+                              className={styles.statusToggleBtn}
+                              title="Change class date (earlier or later)"
+                            >
+                              Change Date
+                            </button>
+
+                            {/* Quick Class Unlock Toggle + Projector Trigger */}
                             {session.lessonId && (
-                              <button
-                                onClick={() => handleLaunchProjector(session.lessonId)}
-                                className={styles.projectorBtn}
-                                title="Open Fullscreen Projector Slides"
-                              >
-                                <Tv size={14} />
-                                Slides
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    toggleClassUnlock(
+                                      session.lessonId,
+                                      unlockedClassIds,
+                                      userData?.name || "Mahir Rahman"
+                                    )
+                                  }
+                                  className={styles.statusToggleBtn}
+                                  style={{
+                                    color: unlockedClassIds.includes(session.lessonId) ? '#15803d' : '#9c6f18',
+                                    borderColor: unlockedClassIds.includes(session.lessonId)
+                                      ? 'rgba(21, 128, 61, 0.45)'
+                                      : 'rgba(156, 111, 24, 0.45)',
+                                  }}
+                                  title={
+                                    unlockedClassIds.includes(session.lessonId)
+                                      ? "Slides unlocked for members (click to lock)"
+                                      : "Unlock these class slides for authorized members"
+                                  }
+                                >
+                                  {unlockedClassIds.includes(session.lessonId) ? (
+                                    <>
+                                      <Unlock size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 4 }} />
+                                      Slides Open ✓
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Lock size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 4 }} />
+                                      Unlock Slides
+                                    </>
+                                  )}
+                                </button>
+                                <button
+                                  onClick={() => handleLaunchProjector(session.lessonId)}
+                                  className={styles.projectorBtn}
+                                  title="Open Fullscreen Projector Slides"
+                                >
+                                  <Tv size={14} />
+                                  Slides
+                                </button>
+                              </>
                             )}
 
                             {/* Status Toggles */}

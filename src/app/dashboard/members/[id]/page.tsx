@@ -6,6 +6,7 @@ import { doc, getDoc, collection, query, where, getDocs, addDoc, updateDoc, serv
 import { useEffect, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import Link from "next/link";
+import { CURRICULUM_COURSES } from "@/lib/curriculumData";
 import styles from "../../lab/lab.module.css"; 
 
 export default function MemberProfileAdminView() {
@@ -196,16 +197,31 @@ export default function MemberProfileAdminView() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
               <div><strong style={{ color: 'var(--text-secondary)' }}>Email:</strong> {member.email}</div>
               <div><strong style={{ color: 'var(--text-secondary)' }}>Phone:</strong> {member.phone || 'N/A'}</div>
-              <div><strong style={{ color: 'var(--text-secondary)' }}>Department:</strong> {member.department || 'N/A'}</div>
+              <div><strong style={{ color: 'var(--text-secondary)' }}>Gender:</strong> {member.gender || 'N/A'}</div>
+              <div><strong style={{ color: 'var(--text-secondary)' }}>Class / Level:</strong> {member.classLevel || 'N/A'}</div>
+              <div><strong style={{ color: 'var(--text-secondary)' }}>School / Institution:</strong> {member.institution || member.department || 'N/A'}</div>
+              <div><strong style={{ color: 'var(--text-secondary)' }}>Member ID:</strong> {member.memberCode || userId.slice(0, 8).toUpperCase()}</div>
               <div><strong style={{ color: 'var(--text-secondary)' }}>Joined:</strong> {member.joinedAt ? new Date(member.joinedAt).toLocaleDateString() : 'N/A'}</div>
-              <div style={{ gridColumn: '1 / -1', marginTop: '0.5rem' }}>
-                <strong style={{ color: 'var(--text-secondary)' }}>Skills:</strong>
-                <p style={{ marginTop: '0.2rem' }}>{member.skills || 'No skills listed'}</p>
+              <div style={{ gridColumn: '1 / -1', marginTop: '0.25rem' }}>
+                <strong style={{ color: 'var(--text-secondary)' }}>Unlocked Course Tracks:</strong>{' '}
+                {Array.isArray(member.allowedCourses) && member.allowedCourses.length > 0
+                  ? member.allowedCourses
+                      .map((cid: string) => CURRICULUM_COURSES.find((c) => c.id === cid)?.name || cid)
+                      .join(', ')
+                  : 'None assigned yet'}
               </div>
-              <div style={{ gridColumn: '1 / -1' }}>
-                <strong style={{ color: 'var(--text-secondary)' }}>Reason for joining:</strong>
-                <p style={{ marginTop: '0.2rem', fontStyle: 'italic' }}>"{member.reason || 'No reason provided'}"</p>
-              </div>
+              {member.skills && (
+                <div style={{ gridColumn: '1 / -1', marginTop: '0.25rem' }}>
+                  <strong style={{ color: 'var(--text-secondary)' }}>Skills:</strong>
+                  <p style={{ marginTop: '0.2rem' }}>{member.skills}</p>
+                </div>
+              )}
+              {member.reason && (
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <strong style={{ color: 'var(--text-secondary)' }}>Reason for joining:</strong>
+                  <p style={{ marginTop: '0.2rem', fontStyle: 'italic' }}>"{member.reason}"</p>
+                </div>
+              )}
             </div>
           </div>
 
