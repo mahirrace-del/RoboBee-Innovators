@@ -50,11 +50,14 @@ export default function RecruitmentPage() {
         formData.password
       );
       const uid = userCredential.user.uid;
+      const memberCode = `RB-${Math.floor(1000 + Math.random() * 9000)}`;
 
       // 2. Save user profile in `users` as pending (locked out of member portal until approved)
       await setDoc(doc(db, "users", uid), {
+        memberCode,
         name: cleanName,
         email: cleanEmail,
+        authEmail: cleanEmail,
         phone: cleanPhone,
         gender: formData.gender,
         classLevel: formData.classLevel,
@@ -70,6 +73,7 @@ export default function RecruitmentPage() {
       // 3. Create matching recruitment application in `recruitment`
       await setDoc(doc(db, "recruitment", uid), {
         uid,
+        memberCode,
         name: cleanName,
         email: cleanEmail,
         phone: cleanPhone,

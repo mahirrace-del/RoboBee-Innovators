@@ -114,6 +114,28 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             if (profileLoadTimeout) window.clearTimeout(profileLoadTimeout);
             if (userDoc.exists()) {
               const data = userDoc.data();
+              const authEmailLower = (currentUser.email || "").toLowerCase().trim();
+              const docEmailLower = String(data.email || "").toLowerCase().trim();
+              const docAuthEmailLower = String(data.authEmail || "").toLowerCase().trim();
+
+              // Keep authEmail synced once user completes an email verification link
+              if (
+                authEmailLower &&
+                docEmailLower &&
+                authEmailLower === docEmailLower &&
+                (docAuthEmailLower !== authEmailLower || data.emailVerificationPending)
+              ) {
+                setDoc(
+                  doc(db, "users", currentUser.uid),
+                  {
+                    authEmail: authEmailLower,
+                    emailVerificationPending: false,
+                    updatedAt: new Date().toISOString(),
+                  },
+                  { merge: true }
+                ).catch(() => {});
+              }
+
               if (isFounderAdmin) {
                 // Mahir is ALWAYS Admin, merge Firestore extra fields if any
                 setRole("admin");

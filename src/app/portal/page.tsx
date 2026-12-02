@@ -2,14 +2,15 @@
 
 import { useState, useEffect } from "react";
 import { signInWithEmailAndPassword, setPersistence, browserLocalPersistence } from "firebase/auth";
-import { auth } from "@/lib/firebase";
+import { auth, db } from "@/lib/firebase";
+import { doc, getDoc } from "firebase/firestore";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import Link from "next/link";
 import styles from "./portal.module.css";
 
 export default function PortalLogin() {
-  const { user, loading: authLoading, signOut } = useAuth();
+  const { user, userData, loading: authLoading, signOut } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   
@@ -29,12 +30,49 @@ export default function PortalLogin() {
     setError("");
     setLoading(true);
 
+    const cleanEmail = email.trim().toLowerCase();
+
     try {
       if (typeof window !== "undefined") {
         await setPersistence(auth, browserLocalPersistence);
       }
-      await signInWithEmailAndPassword(auth, email, password);
-      router.replace("/dashboard");
+
+      try {
+        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        // Ensure a member who updated their portal email signs in with the new email (not the superseded one)
+        const userSnap = await getDoc(doc(db, "users", cred.user.uid)).catch(() => null);
+        if (userSnap && userSnap.exists()) {
+          const activePortalEmail = String(userSnap.data()?.email || "")
+            .trim()
+            .toLowerCase();
+          if (activePortalEmail && activePortalEmail !== cleanEmail) {
+            await signOut();
+            setError(
+              "Your login email has been updated. Please sign in using your new approved email address."
+            );
+            return;
+          }
+        }
+        router.replace("/dashboard");
+      } catch (primaryErr: any) {
+        // Fallback: resolve updated portal email -> underlying Firebase Auth email if verified
+        const res = await fetch("/api/auth/resolve-login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: cleanEmail, password }),
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.ok && data?.authEmail) {
+            await signInWithEmailAndPassword(auth, data.authEmail, password);
+            router.replace("/dashboard");
+            return;
+          }
+        }
+
+        throw primaryErr;
+      }
     } catch (err: any) {
       console.error(err);
       setError("Invalid email or password. Please try again.");
@@ -77,7 +115,7 @@ export default function PortalLogin() {
               fontSize: "0.95rem",
               marginBottom: "1rem"
             }}>
-              {user.email}
+              {userData?.email || user.email}
             </div>
             <p style={{ color: "var(--text-secondary)", fontSize: "0.85rem", marginBottom: "1.5rem" }}>
               Redirecting to your dashboard...

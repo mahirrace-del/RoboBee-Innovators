@@ -26,6 +26,8 @@ import {
   Sparkles,
   Calendar,
   UserPlus,
+  UserCog,
+  ShieldCheck,
   Smartphone,
 } from "lucide-react";
 import styles from "./NotificationCenter.module.css";
@@ -84,7 +86,7 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
 }
 
 export function NotificationCenter() {
-  const { user, role } = useAuth();
+  const { user, userData, role } = useAuth();
   const router = useRouter();
 
   const [isOpen, setIsOpen] = useState(false);
@@ -233,18 +235,24 @@ export function NotificationCenter() {
       q,
       (snapshot) => {
         const userEmail = (user.email || "").toLowerCase().trim();
+        const portalEmail = String(userData?.email || "").toLowerCase().trim();
         const list: PortalNotification[] = [];
 
         snapshot.docs.forEach((d) => {
           const data = d.data();
           const target = String(data.recipientEmail || "").toLowerCase().trim();
 
-          // Member sees: notifications targeted to their email OR open "GENERAL" broadcasts
-          const isTargetedToMe = target === userEmail;
+          // Member sees: notifications targeted to their email (or UID) OR open "GENERAL" broadcasts
+          const isTargetedToMe =
+            (userEmail && target === userEmail) ||
+            (portalEmail && target === portalEmail) ||
+            (data.userId && data.userId === user.uid);
           const isGeneral = target === "general";
           const isAdminView =
             role === "admin" &&
-            (data.type === "task_review" || data.type === "recruitment_application");
+            (data.type === "task_review" ||
+              data.type === "recruitment_application" ||
+              data.type === "profile_change_request");
 
           if (isTargetedToMe || isGeneral || isAdminView) {
             list.push({
@@ -291,11 +299,16 @@ export function NotificationCenter() {
               const d = change.doc;
               const data = d.data();
               const target = String(data.recipientEmail || "").toLowerCase().trim();
-              const isTargetedToMe = target === userEmail;
+              const isTargetedToMe =
+                (userEmail && target === userEmail) ||
+                (portalEmail && target === portalEmail) ||
+                (data.userId && data.userId === user.uid);
               const isGeneral = target === "general";
               const isAdminView =
                 role === "admin" &&
-                (data.type === "task_review" || data.type === "recruitment_application");
+                (data.type === "task_review" ||
+                  data.type === "recruitment_application" ||
+                  data.type === "profile_change_request");
 
               if ((isTargetedToMe || isGeneral || isAdminView) && !seenToastIdsRef.current.has(d.id)) {
                 seenToastIdsRef.current.add(d.id);
@@ -318,7 +331,8 @@ export function NotificationCenter() {
                 playNotificationChime();
                 if (
                   role === "admin" &&
-                  data.type === "recruitment_application" &&
+                  (data.type === "recruitment_application" ||
+                    data.type === "profile_change_request") &&
                   typeof window !== "undefined" &&
                   "Notification" in window &&
                   Notification.permission === "granted" &&
@@ -331,7 +345,7 @@ export function NotificationCenter() {
                       badge: "/icon.png",
                       tag: data.metadata?.applicantUid
                         ? `recruit-${data.metadata.applicantUid}`
-                        : `recruit-${d.id}`,
+                        : `robobee-${d.id}`,
                       data: { url: notifItem.link || "/dashboard/members?tab=recruitment" },
                     })
                     .catch(() => {});
@@ -347,7 +361,7 @@ export function NotificationCenter() {
     );
 
     return () => unsubscribe();
-  }, [user, role]);
+  }, [user, userData?.email, role]);
 
   // Close popover when clicking outside or pressing Escape
   useEffect(() => {
@@ -486,6 +500,24 @@ export function NotificationCenter() {
             <UserPlus size={17} />
           </div>
         );
+      case "profile_change_request":
+        return (
+          <div
+            className={styles.iconBox}
+            style={{ background: "rgba(107, 15, 36, 0.12)", color: "#6B0F24" }}
+          >
+            <UserCog size={17} />
+          </div>
+        );
+      case "profile_change_reviewed":
+        return (
+          <div
+            className={styles.iconBox}
+            style={{ background: "rgba(16, 185, 129, 0.14)", color: "#15803d" }}
+          >
+            <ShieldCheck size={17} />
+          </div>
+        );
       default:
         return (
           <div
@@ -514,6 +546,10 @@ export function NotificationCenter() {
         return "Schedule Alert";
       case "recruitment_application":
         return "Recruitment";
+      case "profile_change_request":
+        return "Profile Change";
+      case "profile_change_reviewed":
+        return "Profile Update";
       default:
         return "Notification";
     }
@@ -533,6 +569,10 @@ export function NotificationCenter() {
         return <Calendar size={13} />;
       case "recruitment_application":
         return <UserPlus size={13} />;
+      case "profile_change_request":
+        return <UserCog size={13} />;
+      case "profile_change_reviewed":
+        return <ShieldCheck size={13} />;
       default:
         return <Bell size={13} />;
     }

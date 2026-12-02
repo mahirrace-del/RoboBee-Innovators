@@ -18,6 +18,8 @@ export type NotificationType =
   | "task_deleted"
   | "schedule_alert"
   | "recruitment_application"
+  | "profile_change_request"
+  | "profile_change_reviewed"
   | "general_broadcast";
 
 export interface PortalNotification {

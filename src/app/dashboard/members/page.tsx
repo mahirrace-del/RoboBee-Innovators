@@ -10,7 +10,7 @@ import {
   setDoc,
   updateDoc,
 } from "firebase/firestore";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import Link from "next/link";
 import styles from "./members.module.css";
 import {
@@ -19,7 +19,11 @@ import {
   Copy,
   ExternalLink,
   KeyRound,
+  Lock,
+  Mail,
   MessageCircle,
+  ShieldCheck,
+  UserCog,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -36,6 +40,10 @@ import {
   DEFAULT_PORTAL_URL,
   WELCOME_SCHEDULE_STORAGE_KEY,
 } from "@/lib/welcomeMessage";
+import {
+  computeProfileDiffs,
+  ProfileChangeRequestDoc,
+} from "@/lib/profileChangeTypes";
 
 interface MergedRecruitmentApp {
   key: string;
@@ -68,12 +76,23 @@ export default function MembersDashboard() {
   const { role, canManage, user: currentUser } = useAuth();
   const canAccess = role === "admin" || canManage("manage_members");
 
-  const [activeTab, setActiveTab] = useState<"members" | "recruitment">("members");
+  const [activeTab, setActiveTab] = useState<"members" | "recruitment" | "profile_requests">("members");
   const [users, setUsers] = useState<any[]>([]);
   const [recruitmentApps, setRecruitmentApps] = useState<any[]>([]);
   const [recruitmentFilter, setRecruitmentFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [appCoursesMap, setAppCoursesMap] = useState<Record<string, CourseTrackId[]>>({});
+
+  // Member Profile Change Requests State
+  const [profileRequests, setProfileRequests] = useState<ProfileChangeRequestDoc[]>([]);
+  const [profileReqFilter, setProfileReqFilter] = useState<string>("pending");
+  const [profileAdminNotes, setProfileAdminNotes] = useState<Record<string, string>>({});
+  const [reviewingProfileId, setReviewingProfileId] = useState<string | null>(null);
+  const [profileReviewBanner, setProfileReviewBanner] = useState<{
+    type: "success" | "warning" | "error";
+    summary: string;
+    detail?: string;
+  } | null>(null);
 
   // Role & Course Access Modal State
   const [editingMember, setEditingMember] = useState<any | null>(null);
@@ -129,6 +148,8 @@ export default function MembersDashboard() {
       const tab = new URLSearchParams(window.location.search).get("tab");
       if (tab === "recruitment") {
         setActiveTab("recruitment");
+      } else if (tab === "profile_requests") {
+        setActiveTab("profile_requests");
       }
       const savedSchedule = window.localStorage.getItem(WELCOME_SCHEDULE_STORAGE_KEY);
       if (savedSchedule && savedSchedule.trim()) {
@@ -195,11 +216,55 @@ export default function MembersDashboard() {
       setRecruitmentApps(apps);
     });
 
+    let unsubProfileReqs: (() => void) | undefined;
+    if (role === "admin") {
+      unsubProfileReqs = onSnapshot(
+        collection(db, "profile_change_requests"),
+        (snapshot) => {
+          const list = snapshot.docs
+            .map((d) => ({ id: d.id, ...(d.data() as any) } as ProfileChangeRequestDoc))
+            .sort((a, b) => {
+              const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+              const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+              return tb - ta;
+            });
+          setProfileRequests(list);
+        },
+        () => {}
+      );
+    }
+
     return () => {
       unsubUsers();
       unsubRecruit();
+      if (unsubProfileReqs) unsubProfileReqs();
     };
-  }, [canAccess, currentUser?.email, currentUser?.uid]);
+  }, [canAccess, role, currentUser?.email, currentUser?.uid]);
+
+  const fetchProfileRequestsViaApi = useCallback(async () => {
+    if (!canAccess || !currentUser) return;
+    try {
+      const idToken = await currentUser.getIdToken();
+      const res = await fetch("/api/profile-change-requests?scope=all", {
+        headers: { Authorization: `Bearer ${idToken}` },
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.requests)) {
+          setProfileRequests(data.requests);
+        }
+      }
+    } catch (err) {
+      console.warn("Failed to load profile change requests:", err);
+    }
+  }, [canAccess, currentUser]);
+
+  useEffect(() => {
+    if (canAccess && role !== "admin") {
+      fetchProfileRequestsViaApi();
+    }
+  }, [canAccess, role, fetchProfileRequestsViaApi]);
 
   // Separate strictly active members vs pending/declined recruitment applicants!
   const activeMembers = useMemo(
@@ -811,6 +876,103 @@ export default function MembersDashboard() {
     return matchQuery && matchStatus;
   });
 
+  const pendingProfileReqCount = profileRequests.filter(
+    (r) => r.status === "pending"
+  ).length;
+
+  const filteredProfileRequests = profileRequests.filter((r) => {
+    const q = searchQuery.toLowerCase();
+    const matchQuery =
+      !searchQuery ||
+      (r.memberName || "").toLowerCase().includes(q) ||
+      (r.memberCode || "").toLowerCase().includes(q) ||
+      (r.currentEmail || "").toLowerCase().includes(q) ||
+      (r.requestedValues?.email || "").toLowerCase().includes(q) ||
+      (r.requestedValues?.name || "").toLowerCase().includes(q);
+    const matchStatus = profileReqFilter === "all" || r.status === profileReqFilter;
+    return matchQuery && matchStatus;
+  });
+
+  const handleReviewProfileRequest = async (
+    reqItem: ProfileChangeRequestDoc,
+    action: "approve" | "reject"
+  ) => {
+    if (!currentUser || reviewingProfileId) return;
+    setReviewingProfileId(reqItem.id);
+    setProfileReviewBanner(null);
+
+    try {
+      const idToken = await currentUser.getIdToken();
+      const res = await fetch("/api/profile-change-requests/review", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          requestId: reqItem.id,
+          action,
+          adminNote: (profileAdminNotes[reqItem.id] || "").trim(),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        setProfileReviewBanner({
+          type: "error",
+          summary: `Failed to ${action} ${reqItem.memberName}'s request`,
+          detail: data?.error || "Server error.",
+        });
+        return;
+      }
+
+      if (role !== "admin") {
+        await fetchProfileRequestsViaApi();
+      }
+
+      if (action === "approve") {
+        setProfileReviewBanner({
+          type: data.verificationEmailSent ? "warning" : "success",
+          summary: `Approved ${reqItem.memberName} (${reqItem.memberCode}) — all changes updated on server ✓`,
+          detail: data.verificationEmailSent
+            ? `Portal login immediately accepts "${data.updatedEmail}", and a Firebase verification link was also emailed to finish Auth sync.`
+            : reqItem.emailChangeRequested || reqItem.passwordChangeRequested
+            ? `Login credentials updated on the server (${data.updatedEmail}).`
+            : "Member profile database updated.",
+        });
+      } else {
+        setProfileReviewBanner({
+          type: "warning",
+          summary: `Declined profile change request for ${reqItem.memberName} (${reqItem.memberCode}).`,
+        });
+      }
+    } catch (err: any) {
+      setProfileReviewBanner({
+        type: "error",
+        summary: `Error reviewing request: ${err?.message || "Unexpected failure"}`,
+      });
+    } finally {
+      setReviewingProfileId(null);
+    }
+  };
+
+  const handleDeleteProfileRequest = async (requestId: string) => {
+    if (!currentUser) return;
+    if (!window.confirm("Remove this resolved profile change request record?")) return;
+    try {
+      const idToken = await currentUser.getIdToken();
+      const res = await fetch(`/api/profile-change-requests?id=${encodeURIComponent(requestId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (res.ok && role !== "admin") {
+        await fetchProfileRequestsViaApi();
+      }
+    } catch (err) {
+      console.error("Failed to delete profile request:", err);
+    }
+  };
+
   const renderCoursePills = (member: any) => {
     if (member.role === "admin") {
       return (
@@ -943,6 +1105,27 @@ export default function MembersDashboard() {
             </span>
           ) : (
             <span className={styles.tabBadge}>{mergedRecruitmentApps.length}</span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("profile_requests")}
+          className={`${styles.tabBtn} ${
+            activeTab === "profile_requests" ? styles.tabBtnActive : ""
+          }`}
+        >
+          <UserCog size={16} />
+          <span>Profile Change Requests</span>
+          {pendingProfileReqCount > 0 ? (
+            <span
+              className={styles.tabBadge}
+              style={{ background: "#F5B800", color: "#111827" }}
+            >
+              {pendingProfileReqCount} Pending
+            </span>
+          ) : (
+            <span className={styles.tabBadge}>{profileRequests.length}</span>
           )}
         </button>
       </div>
@@ -1831,6 +2014,385 @@ export default function MembersDashboard() {
                         Delete
                       </button>
                     </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === "profile_requests" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+            {["pending", "approved", "rejected", "cancelled", "all"].map((st) => {
+              const count =
+                st === "all"
+                  ? profileRequests.length
+                  : profileRequests.filter((r) => r.status === st).length;
+              const isSel = profileReqFilter === st;
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setProfileReqFilter(st)}
+                  style={{
+                    padding: "0.45rem 0.9rem",
+                    borderRadius: "8px",
+                    border: `1px solid ${
+                      isSel ? "#9c6f18" : "var(--border-subtle, #dfd7cc)"
+                    }`,
+                    background: isSel ? "#6B0F24" : "var(--bg-secondary, #ffffff)",
+                    color: isSel ? "#ffffff" : "var(--text-secondary, #6f665e)",
+                    fontWeight: 700,
+                    fontSize: "0.82rem",
+                    cursor: "pointer",
+                    textTransform: "capitalize",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "0.35rem",
+                  }}
+                >
+                  <span>{st}</span>
+                  <span
+                    style={{
+                      padding: "0.1rem 0.4rem",
+                      borderRadius: "999px",
+                      fontSize: "0.7rem",
+                      background: isSel
+                        ? "rgba(255, 255, 255, 0.25)"
+                        : "var(--bg-primary, #f7f5f1)",
+                      color: isSel ? "#ffffff" : "var(--text-secondary, #6f665e)",
+                    }}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {profileReviewBanner && (
+            <div
+              style={{
+                padding: "0.9rem 1.05rem",
+                borderRadius: "10px",
+                background:
+                  profileReviewBanner.type === "success"
+                    ? "#f0fdf4"
+                    : profileReviewBanner.type === "warning"
+                    ? "#fffbeb"
+                    : "#fef2f2",
+                border: `1px solid ${
+                  profileReviewBanner.type === "success"
+                    ? "#86efac"
+                    : profileReviewBanner.type === "warning"
+                    ? "#fcd34d"
+                    : "#fca5a5"
+                }`,
+                color:
+                  profileReviewBanner.type === "success"
+                    ? "#14532d"
+                    : profileReviewBanner.type === "warning"
+                    ? "#78350f"
+                    : "#991b1b",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.75rem" }}>
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: "0.9rem" }}>
+                    {profileReviewBanner.summary}
+                  </div>
+                  {profileReviewBanner.detail && (
+                    <div style={{ fontSize: "0.8rem", marginTop: "0.2rem" }}>
+                      {profileReviewBanner.detail}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setProfileReviewBanner(null)}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    color: "inherit",
+                    fontSize: "1.2rem",
+                    cursor: "pointer",
+                    lineHeight: 1,
+                  }}
+                >
+                  &times;
+                </button>
+              </div>
+            </div>
+          )}
+
+          {filteredProfileRequests.length === 0 ? (
+            <div
+              className="glass-panel"
+              style={{
+                padding: "2.5rem",
+                textAlign: "center",
+                color: "var(--text-secondary)",
+              }}
+            >
+              No profile change requests found matching this filter.
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+              {filteredProfileRequests.map((reqItem) => {
+                const diffs = computeProfileDiffs(
+                  reqItem.currentValues,
+                  reqItem.requestedValues
+                );
+                const isBusy = reviewingProfileId === reqItem.id;
+
+                return (
+                  <div key={reqItem.id} className={styles.recruitmentCard}>
+                    <div className={styles.recruitmentTop}>
+                      <div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", flexWrap: "wrap" }}>
+                          <h3
+                            style={{
+                              fontSize: "1.18rem",
+                              color: "var(--text-primary)",
+                              margin: 0,
+                            }}
+                          >
+                            {reqItem.memberName}
+                          </h3>
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "4px",
+                              fontSize: "0.75rem",
+                              fontWeight: 800,
+                              color: "#6B0F24",
+                              background: "rgba(107, 15, 36, 0.08)",
+                              border: "1px solid rgba(107, 15, 36, 0.25)",
+                              padding: "0.2rem 0.55rem",
+                              borderRadius: "6px",
+                            }}
+                          >
+                            <Lock size={11} />
+                            <span>{reqItem.memberCode} (Locked)</span>
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            color: "var(--accent-primary, #9c6f18)",
+                            fontSize: "0.86rem",
+                            fontWeight: 600,
+                            marginTop: "0.25rem",
+                          }}
+                        >
+                          Current Email: {reqItem.currentEmail} &bull; Requested:{" "}
+                          {new Date(reqItem.createdAt).toLocaleString()}
+                        </div>
+                        <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", marginTop: "0.45rem" }}>
+                          {reqItem.emailChangeRequested && (
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                fontSize: "0.74rem",
+                                fontWeight: 800,
+                                background: "#eff6ff",
+                                color: "#1d4ed8",
+                                border: "1px solid #bfdbfe",
+                                padding: "0.2rem 0.55rem",
+                                borderRadius: "999px",
+                              }}
+                            >
+                              <Mail size={12} />
+                              <span>Login Email Change</span>
+                            </span>
+                          )}
+                          {reqItem.passwordChangeRequested && (
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                fontSize: "0.74rem",
+                                fontWeight: 800,
+                                background: "#fef3c7",
+                                color: "#92400e",
+                                border: "1px solid #fcd34d",
+                                padding: "0.2rem 0.55rem",
+                                borderRadius: "999px",
+                              }}
+                            >
+                              <KeyRound size={12} />
+                              <span>Password Change</span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <span
+                        style={{
+                          padding: "0.3rem 0.8rem",
+                          borderRadius: "6px",
+                          fontSize: "0.75rem",
+                          fontWeight: 800,
+                          textTransform: "uppercase",
+                          backgroundColor:
+                            reqItem.status === "pending"
+                              ? "rgba(245, 184, 0, 0.15)"
+                              : reqItem.status === "approved"
+                              ? "rgba(16, 185, 129, 0.15)"
+                              : "rgba(220, 38, 38, 0.12)",
+                          color:
+                            reqItem.status === "pending"
+                              ? "#9c6f18"
+                              : reqItem.status === "approved"
+                              ? "#15803d"
+                              : "#dc2626",
+                          border: `1px solid ${
+                            reqItem.status === "pending"
+                              ? "rgba(245, 184, 0, 0.35)"
+                              : reqItem.status === "approved"
+                              ? "rgba(16, 185, 129, 0.35)"
+                              : "rgba(220, 38, 38, 0.3)"
+                          }`,
+                        }}
+                      >
+                        {reqItem.status}
+                      </span>
+                    </div>
+
+                    {/* Field-by-field Before -> After comparison table */}
+                    <div
+                      style={{
+                        borderRadius: "8px",
+                        border: "1px solid #e6ddd0",
+                        overflow: "hidden",
+                        background: "#ffffff",
+                      }}
+                    >
+                      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.84rem" }}>
+                        <thead>
+                          <tr style={{ background: "#faf8f4", textAlign: "left", color: "#6f665e" }}>
+                            <th style={{ padding: "0.55rem 0.8rem", borderBottom: "1px solid #e6ddd0" }}>
+                              Field
+                            </th>
+                            <th style={{ padding: "0.55rem 0.8rem", borderBottom: "1px solid #e6ddd0" }}>
+                              Current Value
+                            </th>
+                            <th style={{ padding: "0.55rem 0.8rem", borderBottom: "1px solid #e6ddd0" }}>
+                              Requested New Value
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {diffs.map((d) => (
+                            <tr key={d.field} style={{ borderBottom: "1px solid #f1ece4" }}>
+                              <td style={{ padding: "0.55rem 0.8rem", fontWeight: 700, color: "#27211d" }}>
+                                {d.label}
+                              </td>
+                              <td style={{ padding: "0.55rem 0.8rem", color: "#6f665e" }}>
+                                {d.before || <em style={{ opacity: 0.6 }}>(empty)</em>}
+                              </td>
+                              <td style={{ padding: "0.55rem 0.8rem", fontWeight: 750, color: "#6B0F24" }}>
+                                {d.after || <em style={{ opacity: 0.6 }}>(cleared)</em>}
+                              </td>
+                            </tr>
+                          ))}
+                          {reqItem.passwordChangeRequested && (
+                            <tr>
+                              <td style={{ padding: "0.55rem 0.8rem", fontWeight: 700, color: "#27211d" }}>
+                                Login Password
+                              </td>
+                              <td style={{ padding: "0.55rem 0.8rem", color: "#6f665e" }}>
+                                &bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;
+                              </td>
+                              <td style={{ padding: "0.55rem 0.8rem", fontWeight: 750, color: "#6B0F24" }}>
+                                New Password Ready to Apply on Server (Encrypted)
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div style={{ fontSize: "0.78rem", color: "#6f665e", display: "flex", alignItems: "center", gap: "5px" }}>
+                      <ShieldCheck size={14} color="#6B0F24" />
+                      <span>
+                        Member ID <strong>{reqItem.memberCode}</strong> cannot be changed and will remain locked.
+                      </span>
+                    </div>
+
+                    {reqItem.status === "pending" ? (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+                        <input
+                          type="text"
+                          value={profileAdminNotes[reqItem.id] || ""}
+                          onChange={(e) =>
+                            setProfileAdminNotes((prev) => ({
+                              ...prev,
+                              [reqItem.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Optional Admin note (e.g. reason if declining)..."
+                          className={styles.input}
+                          style={{ padding: "0.55rem 0.85rem", fontSize: "0.84rem" }}
+                        />
+                        <div className={styles.recruitmentActions}>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleReviewProfileRequest(reqItem, "approve")}
+                            className={styles.btnApprove}
+                          >
+                            {isBusy ? "Applying to Server..." : "Approve & Update Server"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleReviewProfileRequest(reqItem, "reject")}
+                            className={styles.btnReject}
+                          >
+                            Reject Request
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className={styles.recruitmentActions}>
+                        <div style={{ fontSize: "0.8rem", color: "#6f665e" }}>
+                          {reqItem.reviewedBy && (
+                            <span>
+                              Reviewed by <strong>{reqItem.reviewedBy}</strong>
+                              {reqItem.reviewedAt
+                                ? ` on ${new Date(reqItem.reviewedAt).toLocaleDateString()}`
+                                : ""}
+                            </span>
+                          )}
+                          {reqItem.adminNote && (
+                            <span> &bull; Note: {reqItem.adminNote}</span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProfileRequest(reqItem.id)}
+                          style={{
+                            background: "transparent",
+                            color: "var(--text-secondary)",
+                            border: "1px solid var(--border-subtle, #dfd7cc)",
+                            padding: "0.4rem 0.8rem",
+                            borderRadius: "6px",
+                            fontSize: "0.78rem",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                            marginLeft: "auto",
+                          }}
+                        >
+                          Delete Record
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
