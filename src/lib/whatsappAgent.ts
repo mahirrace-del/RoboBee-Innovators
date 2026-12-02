@@ -92,9 +92,21 @@ export interface AnalysisResult {
 export function normalizePhoneDigits(phone: string): string {
   if (!phone) return "";
   let digits = phone.replace(/^(\+|messenger_|psid_|BD\.)/i, "").replace(/\D/g, "");
-  // Normalize local Bangladesh numbers: e.g. 017... -> 88017...
+  // Strip international dialing prefix 00880... -> 880...
+  if (digits.startsWith("00880")) {
+    digits = digits.slice(2);
+  }
+  // Fix accidental double-zero Bangladesh prefix: 88001XXXXXXXXX (14 digits) -> 8801XXXXXXXXX
+  if (digits.startsWith("88001") && digits.length === 14) {
+    digits = "880" + digits.slice(4);
+  }
+  // Normalize local Bangladesh numbers: e.g. 017... (11 digits) -> 88017...
   if (digits.startsWith("01") && digits.length === 11) {
     digits = "88" + digits;
+  }
+  // Normalize 10-digit Bangladesh mobile missing leading 0: e.g. 17... -> 88017...
+  if (digits.startsWith("1") && digits.length === 10) {
+    digits = "880" + digits;
   }
   return digits;
 }
@@ -157,28 +169,54 @@ export async function findConversationByPhoneNumber(identifier: string): Promise
   return matched || null;
 }
 
+export interface WhatsAppSendResult {
+  ok: boolean;
+  wamId: string | null;
+  normalizedPhone: string;
+  errorCode?: number | string;
+  errorMessage?: string;
+  usedTemplate?: boolean;
+}
+
 /**
- * Send an outbound text message via Meta WhatsApp Cloud API
+ * Send an outbound text message via Meta WhatsApp Cloud API with structured error reporting.
  */
-export async function sendWhatsAppTextMessage(toPhone: string, textBody: string): Promise<string | null> {
+export async function sendWhatsAppTextMessageDetailed(
+  toPhone: string,
+  textBody: string
+): Promise<WhatsAppSendResult> {
   const token = process.env.WHATSAPP_ACCESS_TOKEN;
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
 
+  const trimmedRecipient = (toPhone || "").trim();
+  const isBsuid = /^[A-Za-z]{2}\.\d+/.test(trimmedRecipient);
+  const normalizedPhone = isBsuid ? trimmedRecipient : normalizePhoneDigits(trimmedRecipient);
+
   if (!token || !phoneNumberId) {
     console.warn("[WhatsApp Agent] Missing WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID. Skipping outbound message dispatch.");
-    return null;
+    return {
+      ok: false,
+      wamId: null,
+      normalizedPhone,
+      errorCode: "MISSING_CREDENTIALS",
+      errorMessage: "Meta WhatsApp Cloud API credentials are not configured on the server.",
+    };
   }
 
-  const trimmedRecipient = (toPhone || "").trim();
-  if (!trimmedRecipient) {
+  if (!trimmedRecipient || !normalizedPhone) {
     console.warn("[WhatsApp Agent] Empty recipient identifier. Skipping outbound message dispatch.");
-    return null;
+    return {
+      ok: false,
+      wamId: null,
+      normalizedPhone: "",
+      errorCode: "EMPTY_RECIPIENT",
+      errorMessage: "Recipient phone number is empty or invalid.",
+    };
   }
 
   // Support both standard phone numbers and Meta Business-Scoped User IDs (BSUID, e.g. "BD.1801234624250524")
   // CRITICAL: When sending to a BSUID, ONLY pass "recipient": "BD.1801234624250524" (NEVER pass "to", or Meta strips "BD." into a US +1801 number!)
-  const isBsuid = /^[A-Za-z]{2}\.\d+/.test(trimmedRecipient);
-  const recipientId = isBsuid ? trimmedRecipient : trimmedRecipient.replace(/[^0-9]/g, "");
+  const recipientId = normalizedPhone;
 
   try {
     const payload: Record<string, unknown> = {
@@ -207,16 +245,150 @@ export async function sendWhatsAppTextMessage(toPhone: string, textBody: string)
 
     if (!res.ok) {
       console.error("[WhatsApp Agent] Meta API send error:", data);
-      return null;
+      return {
+        ok: false,
+        wamId: null,
+        normalizedPhone,
+        errorCode: data?.error?.code || res.status,
+        errorMessage:
+          data?.error?.error_user_msg ||
+          data?.error?.message ||
+          `Meta API HTTP ${res.status}`,
+      };
     }
 
     const wamId = data?.messages?.[0]?.id || "sent";
     console.log("[WhatsApp Agent] Sent message successfully. WAM ID:", wamId, "Recipient:", data?.contacts?.[0]);
-    return wamId;
-  } catch (err) {
+    return {
+      ok: true,
+      wamId,
+      normalizedPhone,
+      usedTemplate: false,
+    };
+  } catch (err: any) {
     console.error("[WhatsApp Agent] Exception while sending message:", err);
-    return null;
+    return {
+      ok: false,
+      wamId: null,
+      normalizedPhone,
+      errorCode: "NETWORK_EXCEPTION",
+      errorMessage: err?.message || "Network error contacting Meta WhatsApp API.",
+    };
   }
+}
+
+/**
+ * Send an approved Meta WhatsApp template message (used for business-initiated messages outside the 24-hour window).
+ */
+export async function sendWhatsAppTemplateMessageDetailed(
+  toPhone: string,
+  templateName: string,
+  languageCode: string = "en",
+  bodyParams: string[] = []
+): Promise<WhatsAppSendResult> {
+  const token = process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+
+  const trimmedRecipient = (toPhone || "").trim();
+  const isBsuid = /^[A-Za-z]{2}\.\d+/.test(trimmedRecipient);
+  const normalizedPhone = isBsuid ? trimmedRecipient : normalizePhoneDigits(trimmedRecipient);
+
+  if (!token || !phoneNumberId) {
+    return {
+      ok: false,
+      wamId: null,
+      normalizedPhone,
+      errorCode: "MISSING_CREDENTIALS",
+      errorMessage: "Meta WhatsApp Cloud API credentials are not configured on the server.",
+    };
+  }
+
+  if (!trimmedRecipient || !normalizedPhone) {
+    return {
+      ok: false,
+      wamId: null,
+      normalizedPhone: "",
+      errorCode: "EMPTY_RECIPIENT",
+      errorMessage: "Recipient phone number is empty or invalid.",
+    };
+  }
+
+  try {
+    const components: any[] = [];
+    if (bodyParams.length > 0) {
+      components.push({
+        type: "body",
+        parameters: bodyParams.map((val) => ({ type: "text", text: String(val ?? "") })),
+      });
+    }
+
+    const payload: Record<string, unknown> = {
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      type: "template",
+      template: {
+        name: templateName,
+        language: { code: languageCode || "en" },
+        ...(components.length > 0 ? { components } : {}),
+      },
+    };
+
+    if (isBsuid) {
+      payload.recipient = normalizedPhone;
+    } else {
+      payload.to = normalizedPhone;
+    }
+
+    const res = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+
+    if (!res.ok) {
+      console.error("[WhatsApp Agent] Meta API template send error:", data);
+      return {
+        ok: false,
+        wamId: null,
+        normalizedPhone,
+        errorCode: data?.error?.code || res.status,
+        errorMessage:
+          data?.error?.error_user_msg ||
+          data?.error?.message ||
+          `Meta API HTTP ${res.status}`,
+      };
+    }
+
+    const wamId = data?.messages?.[0]?.id || "sent";
+    return {
+      ok: true,
+      wamId,
+      normalizedPhone,
+      usedTemplate: true,
+    };
+  } catch (err: any) {
+    console.error("[WhatsApp Agent] Exception while sending template message:", err);
+    return {
+      ok: false,
+      wamId: null,
+      normalizedPhone,
+      errorCode: "NETWORK_EXCEPTION",
+      errorMessage: err?.message || "Network error contacting Meta WhatsApp API.",
+    };
+  }
+}
+
+/**
+ * Send an outbound text message via Meta WhatsApp Cloud API
+ */
+export async function sendWhatsAppTextMessage(toPhone: string, textBody: string): Promise<string | null> {
+  const result = await sendWhatsAppTextMessageDetailed(toPhone, textBody);
+  return result.ok ? result.wamId : null;
 }
 
 const FALLBACK_MESSENGER_TOKEN =

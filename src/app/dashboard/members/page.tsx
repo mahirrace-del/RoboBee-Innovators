@@ -17,7 +17,9 @@ import {
   BookOpen,
   Check,
   Copy,
+  ExternalLink,
   KeyRound,
+  MessageCircle,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -28,6 +30,12 @@ import {
 } from "@/lib/permissions";
 import { CURRICULUM_COURSES, CourseTrackId } from "@/lib/curriculumData";
 import { CLASS_LEVEL_OPTIONS, GENDER_OPTIONS } from "@/lib/memberOptions";
+import {
+  buildMemberWelcomeMessage,
+  DEFAULT_CLASS_SCHEDULE,
+  DEFAULT_PORTAL_URL,
+  WELCOME_SCHEDULE_STORAGE_KEY,
+} from "@/lib/welcomeMessage";
 
 interface MergedRecruitmentApp {
   key: string;
@@ -44,6 +52,16 @@ interface MergedRecruitmentApp {
   reason?: string;
   status: "pending" | "approved" | "rejected";
   submittedAt?: string;
+  welcomeWhatsAppSentAt?: string;
+}
+
+interface WelcomeBannerState {
+  type: "success" | "warning" | "error";
+  summary: string;
+  detail?: string;
+  fallbackWaMeUrl?: string;
+  messageText?: string;
+  copied?: boolean;
 }
 
 export default function MembersDashboard() {
@@ -86,18 +104,45 @@ export default function MembersDashboard() {
     name: string;
     email: string;
     password: string;
+    phone: string;
   } | null>(null);
   const [copiedCreds, setCopiedCreds] = useState(false);
 
-  // Sync tab from URL query if opened with ?tab=recruitment
+  // Automated WhatsApp Welcome Messaging State
+  const [autoSendWhatsApp, setAutoSendWhatsApp] = useState(true);
+  const [nextClassSchedule, setNextClassSchedule] = useState(DEFAULT_CLASS_SCHEDULE);
+  const [showWelcomePreview, setShowWelcomePreview] = useState(false);
+  const [sendingWelcomeKey, setSendingWelcomeKey] = useState<string | null>(null);
+  const [welcomeBanner, setWelcomeBanner] = useState<WelcomeBannerState | null>(null);
+  const [createSendWhatsApp, setCreateSendWhatsApp] = useState(true);
+  const [createWhatsAppStatus, setCreateWhatsAppStatus] = useState<{
+    type: "success" | "warning" | "error";
+    text: string;
+    fallbackWaMeUrl?: string;
+    messageText?: string;
+  } | null>(null);
+  const [sendingCreateWhatsApp, setSendingCreateWhatsApp] = useState(false);
+
+  // Sync tab from URL query & restore saved next class schedule
   useEffect(() => {
     if (typeof window !== "undefined") {
       const tab = new URLSearchParams(window.location.search).get("tab");
       if (tab === "recruitment") {
         setActiveTab("recruitment");
       }
+      const savedSchedule = window.localStorage.getItem(WELCOME_SCHEDULE_STORAGE_KEY);
+      if (savedSchedule && savedSchedule.trim()) {
+        setNextClassSchedule(savedSchedule);
+      }
     }
   }, []);
+
+  const handleClassScheduleChange = (val: string) => {
+    setNextClassSchedule(val);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(WELCOME_SCHEDULE_STORAGE_KEY, val);
+    }
+  };
 
   useEffect(() => {
     if (!canAccess) return;
@@ -207,6 +252,8 @@ export default function MembersDashboard() {
         reason: r.reason,
         status: derivedStatus,
         submittedAt: r.submittedAt || matchedUser?.joinedAt || matchedUser?.createdAt,
+        welcomeWhatsAppSentAt:
+          r.welcomeWhatsAppSentAt || matchedUser?.welcomeWhatsAppSentAt,
       });
     });
 
@@ -230,6 +277,7 @@ export default function MembersDashboard() {
         reason: u.reason,
         status: u.role === "declined" ? "rejected" : "pending",
         submittedAt: u.joinedAt || u.createdAt,
+        welcomeWhatsAppSentAt: u.welcomeWhatsAppSentAt,
       });
     });
 
@@ -380,10 +428,137 @@ export default function MembersDashboard() {
     setAppCoursesMap((prev) => ({ ...prev, [appKey]: next }));
   };
 
+  const dispatchWelcomeWhatsApp = async (payload: {
+    name: string;
+    phone: string;
+    email?: string;
+    username?: string;
+    memberCode?: string;
+    password?: string;
+    institution?: string;
+    classLevel?: string;
+  }) => {
+    const idToken = currentUser ? await currentUser.getIdToken() : "";
+    const portalUrl =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/portal`
+        : DEFAULT_PORTAL_URL;
+
+    const res = await fetch("/api/whatsapp/welcome-member", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      },
+      body: JSON.stringify({
+        ...payload,
+        classSchedule: nextClassSchedule.trim() || DEFAULT_CLASS_SCHEDULE,
+        portalUrl,
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data?.error || "Failed to send WhatsApp welcome message.");
+    }
+    return data as {
+      ok: boolean;
+      dispatched: boolean;
+      wamId?: string | null;
+      normalizedPhone?: string;
+      messageText?: string;
+      fallbackWaMeUrl?: string;
+      usedTemplate?: boolean;
+      errorCode?: number | string | null;
+      errorMessage?: string | null;
+    };
+  };
+
+  const stampWelcomeWhatsAppSent = async (app: MergedRecruitmentApp) => {
+    const sentAt = new Date().toISOString();
+    if (app.recruitmentId) {
+      await updateDoc(doc(db, "recruitment", app.recruitmentId), {
+        welcomeWhatsAppSentAt: sentAt,
+      }).catch(() => {});
+    }
+    if (app.userId) {
+      await setDoc(
+        doc(db, "users", app.userId),
+        { welcomeWhatsAppSentAt: sentAt },
+        { merge: true }
+      ).catch(() => {});
+    }
+  };
+
+  const handleSendWelcomeToApp = async (
+    app: MergedRecruitmentApp,
+    fromApproval: boolean = false
+  ) => {
+    if (!app.phone || !app.phone.trim()) {
+      setWelcomeBanner({
+        type: "warning",
+        summary: fromApproval
+          ? `Approved ${app.name}, but no phone number is on file for WhatsApp.`
+          : `Cannot send WhatsApp to ${app.name}: no phone number on file.`,
+      });
+      return;
+    }
+
+    setSendingWelcomeKey(app.key);
+    try {
+      const result = await dispatchWelcomeWhatsApp({
+        name: app.name,
+        phone: app.phone,
+        email: app.email,
+        institution: app.institution,
+        classLevel: app.classLevel,
+      });
+
+      if (result.dispatched) {
+        await stampWelcomeWhatsAppSent(app);
+        setWelcomeBanner({
+          type: "success",
+          summary: `${
+            fromApproval ? `Approved ${app.name} and sent` : `Sent`
+          } WhatsApp welcome message to +${result.normalizedPhone || app.phone}!`,
+          detail: result.usedTemplate
+            ? "Delivered using approved Meta WhatsApp template."
+            : "Dispatched via your linked Meta WhatsApp Cloud API (note: brand-new numbers that have never messaged your bot may require opening in WhatsApp if Meta holds outside the 24h window).",
+          fallbackWaMeUrl: result.fallbackWaMeUrl,
+          messageText: result.messageText,
+        });
+      } else {
+        setWelcomeBanner({
+          type: "warning",
+          summary: `${
+            fromApproval ? `Approved ${app.name}, but automated` : "Automated"
+          } WhatsApp delivery failed (${
+            result.errorMessage || "Outside 24-hour customer service window"
+          }).`,
+          detail:
+            "Use the 1-click WhatsApp button below to send directly from your personal WhatsApp app or WhatsApp Web.",
+          fallbackWaMeUrl: result.fallbackWaMeUrl,
+          messageText: result.messageText,
+        });
+      }
+    } catch (waErr: any) {
+      setWelcomeBanner({
+        type: "error",
+        summary: `${
+          fromApproval ? `Approved ${app.name}, but WhatsApp` : "WhatsApp"
+        } welcome error: ${waErr?.message || "Request failed."}`,
+      });
+    } finally {
+      setSendingWelcomeKey(null);
+    }
+  };
+
   const handleUpdateAppStatus = async (
     app: MergedRecruitmentApp,
     newStatus: "approved" | "rejected"
   ) => {
+    if (sendingWelcomeKey === app.key) return;
+
     try {
       const grantedCourses = getAppCourses(app.key);
       if (app.recruitmentId) {
@@ -405,6 +580,15 @@ export default function MembersDashboard() {
           },
           { merge: true }
         );
+      }
+
+      if (newStatus === "approved" && autoSendWhatsApp) {
+        await handleSendWelcomeToApp(app, true);
+      } else if (newStatus === "approved") {
+        setWelcomeBanner({
+          type: "success",
+          summary: `Approved ${app.name} as a RoboBee Innovators member.`,
+        });
       }
     } catch (error) {
       console.error("Error updating status:", error);
@@ -446,9 +630,11 @@ export default function MembersDashboard() {
     setCreateBusy(true);
     setCreateError("");
     setCreatedCredentials(null);
+    setCreateWhatsAppStatus(null);
 
     const cleanName = createForm.name.trim();
     const cleanEmail = createForm.email.trim().toLowerCase();
+    const cleanPhone = createForm.phone.trim();
     const cleanInstitution = createForm.institution.trim();
     const nowIso = new Date().toISOString();
     const memberCode = `RB-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -459,7 +645,7 @@ export default function MembersDashboard() {
         memberCode,
         name: cleanName,
         email: cleanEmail,
-        phone: createForm.phone.trim(),
+        phone: cleanPhone,
         gender: createForm.gender,
         classLevel: createForm.classLevel,
         institution: cleanInstitution,
@@ -477,13 +663,56 @@ export default function MembersDashboard() {
         createdAt: nowIso,
       });
 
-      setCreatedCredentials({
+      const creds = {
         memberCode,
         name: cleanName,
         email: cleanEmail,
         password: createForm.password,
-      });
+        phone: cleanPhone,
+      };
+      setCreatedCredentials(creds);
       setCopiedCreds(false);
+
+      if (createSendWhatsApp && cleanPhone) {
+        try {
+          const waRes = await dispatchWelcomeWhatsApp({
+            name: cleanName,
+            phone: cleanPhone,
+            email: cleanEmail,
+            memberCode,
+            password: createForm.password,
+            institution: cleanInstitution,
+            classLevel: createForm.classLevel,
+          });
+          if (waRes.dispatched) {
+            await setDoc(
+              doc(db, "users", newUid),
+              { welcomeWhatsAppSentAt: new Date().toISOString() },
+              { merge: true }
+            ).catch(() => {});
+            setCreateWhatsAppStatus({
+              type: "success",
+              text: `WhatsApp welcome & login credentials sent to +${waRes.normalizedPhone || cleanPhone}!`,
+              fallbackWaMeUrl: waRes.fallbackWaMeUrl,
+              messageText: waRes.messageText,
+            });
+          } else {
+            setCreateWhatsAppStatus({
+              type: "warning",
+              text: `Could not auto-dispatch via Meta Cloud API (${
+                waRes.errorMessage || "Outside 24h window"
+              }). Click below to send directly via WhatsApp.`,
+              fallbackWaMeUrl: waRes.fallbackWaMeUrl,
+              messageText: waRes.messageText,
+            });
+          }
+        } catch (waErr: any) {
+          setCreateWhatsAppStatus({
+            type: "error",
+            text: `WhatsApp send failed: ${waErr?.message || "Unknown error"}`,
+          });
+        }
+      }
     } catch (err: any) {
       console.error("Admin direct member creation failed:", err);
       const code = err?.code;
@@ -494,6 +723,44 @@ export default function MembersDashboard() {
       }
     } finally {
       setCreateBusy(false);
+    }
+  };
+
+  const handleSendCreateCredentialsWhatsApp = async () => {
+    if (!createdCredentials?.phone) return;
+    setSendingCreateWhatsApp(true);
+    try {
+      const waRes = await dispatchWelcomeWhatsApp({
+        name: createdCredentials.name,
+        phone: createdCredentials.phone,
+        email: createdCredentials.email,
+        memberCode: createdCredentials.memberCode,
+        password: createdCredentials.password,
+      });
+      if (waRes.dispatched) {
+        setCreateWhatsAppStatus({
+          type: "success",
+          text: `WhatsApp welcome & login credentials sent to +${waRes.normalizedPhone || createdCredentials.phone}!`,
+          fallbackWaMeUrl: waRes.fallbackWaMeUrl,
+          messageText: waRes.messageText,
+        });
+      } else {
+        setCreateWhatsAppStatus({
+          type: "warning",
+          text: `Meta Cloud API rejected auto-send (${
+            waRes.errorMessage || "Outside 24h window"
+          }). Open in WhatsApp to send directly.`,
+          fallbackWaMeUrl: waRes.fallbackWaMeUrl,
+          messageText: waRes.messageText,
+        });
+      }
+    } catch (err: any) {
+      setCreateWhatsAppStatus({
+        type: "error",
+        text: err?.message || "Failed to send WhatsApp message.",
+      });
+    } finally {
+      setSendingCreateWhatsApp(false);
     }
   };
 
@@ -623,6 +890,7 @@ export default function MembersDashboard() {
             onClick={() => {
               setCreateError("");
               setCreatedCredentials(null);
+              setCreateWhatsAppStatus(null);
               setCreateModalOpen(true);
             }}
             style={{
@@ -1019,6 +1287,244 @@ export default function MembersDashboard() {
             })}
           </div>
 
+          {/* Automated WhatsApp Welcome Config Bar */}
+          <div
+            style={{
+              padding: "0.85rem 1.05rem",
+              borderRadius: "10px",
+              background: "#faf8f4",
+              border: "1px solid #e5dccf",
+              display: "flex",
+              flexDirection: "column",
+              gap: "0.65rem",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "0.9rem",
+                flexWrap: "wrap",
+              }}
+            >
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.5rem",
+                  fontSize: "0.86rem",
+                  fontWeight: 700,
+                  color: "#6B0F24",
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={autoSendWhatsApp}
+                  onChange={(e) => setAutoSendWhatsApp(e.target.checked)}
+                  style={{ accentColor: "#6B0F24", width: "16px", height: "16px" }}
+                />
+                <MessageCircle size={16} />
+                <span>Auto-send WhatsApp welcome when accepting recruits</span>
+              </label>
+
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "0.55rem",
+                  flexWrap: "wrap",
+                }}
+              >
+                <span style={{ fontSize: "0.78rem", fontWeight: 700, color: "#6f665e" }}>
+                  Next Class Schedule:
+                </span>
+                <input
+                  type="text"
+                  value={nextClassSchedule}
+                  onChange={(e) => handleClassScheduleChange(e.target.value)}
+                  placeholder="Friday at 4:00 PM"
+                  style={{
+                    padding: "0.35rem 0.65rem",
+                    borderRadius: "6px",
+                    border: "1px solid #d5cab9",
+                    background: "#ffffff",
+                    fontSize: "0.82rem",
+                    fontWeight: 600,
+                    color: "#27211d",
+                    minWidth: "185px",
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowWelcomePreview((v) => !v)}
+                  style={{
+                    padding: "0.35rem 0.7rem",
+                    borderRadius: "6px",
+                    border: "1px solid #d5cab9",
+                    background: showWelcomePreview ? "#6B0F24" : "#ffffff",
+                    color: showWelcomePreview ? "#ffffff" : "#6B0F24",
+                    fontSize: "0.78rem",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {showWelcomePreview ? "Hide Preview" : "Preview Message"}
+                </button>
+              </div>
+            </div>
+
+            {showWelcomePreview && (
+              <pre
+                style={{
+                  margin: 0,
+                  padding: "0.75rem 0.9rem",
+                  borderRadius: "8px",
+                  background: "#ffffff",
+                  border: "1px dashed #c8bcaa",
+                  fontFamily: "inherit",
+                  fontSize: "0.8rem",
+                  lineHeight: 1.5,
+                  color: "#27211d",
+                  whiteSpace: "pre-wrap",
+                }}
+              >
+                {buildMemberWelcomeMessage({
+                  name: "Applicant Name",
+                  email: "applicant@email.com",
+                  classSchedule: nextClassSchedule,
+                  portalUrl:
+                    typeof window !== "undefined"
+                      ? `${window.location.origin}/portal`
+                      : DEFAULT_PORTAL_URL,
+                })}
+              </pre>
+            )}
+          </div>
+
+          {welcomeBanner && (
+            <div
+              style={{
+                padding: "0.9rem 1.05rem",
+                borderRadius: "10px",
+                background:
+                  welcomeBanner.type === "success"
+                    ? "#f0fdf4"
+                    : welcomeBanner.type === "warning"
+                    ? "#fffbeb"
+                    : "#fef2f2",
+                border: `1px solid ${
+                  welcomeBanner.type === "success"
+                    ? "#86efac"
+                    : welcomeBanner.type === "warning"
+                    ? "#fcd34d"
+                    : "#fca5a5"
+                }`,
+                color:
+                  welcomeBanner.type === "success"
+                    ? "#14532d"
+                    : welcomeBanner.type === "warning"
+                    ? "#78350f"
+                    : "#991b1b",
+                display: "flex",
+                flexDirection: "column",
+                gap: "0.5rem",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "flex-start",
+                  gap: "0.75rem",
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: "0.9rem" }}>
+                    {welcomeBanner.summary}
+                  </div>
+                  {welcomeBanner.detail && (
+                    <div style={{ fontSize: "0.8rem", marginTop: "0.2rem", opacity: 0.92 }}>
+                      {welcomeBanner.detail}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWelcomeBanner(null)}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    color: "inherit",
+                    fontSize: "1.2rem",
+                    lineHeight: 1,
+                    cursor: "pointer",
+                  }}
+                >
+                  &times;
+                </button>
+              </div>
+              {(welcomeBanner.fallbackWaMeUrl || welcomeBanner.messageText) && (
+                <div style={{ display: "flex", gap: "0.55rem", flexWrap: "wrap" }}>
+                  {welcomeBanner.fallbackWaMeUrl && (
+                    <a
+                      href={welcomeBanner.fallbackWaMeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                        padding: "0.42rem 0.85rem",
+                        borderRadius: "6px",
+                        background: "#15803d",
+                        color: "#ffffff",
+                        fontSize: "0.78rem",
+                        fontWeight: 700,
+                        textDecoration: "none",
+                      }}
+                    >
+                      <ExternalLink size={13} />
+                      <span>
+                        {welcomeBanner.type === "warning"
+                          ? "Open in WhatsApp to Send Now"
+                          : "Open in WhatsApp"}
+                      </span>
+                    </a>
+                  )}
+                  {welcomeBanner.messageText && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(welcomeBanner.messageText || "");
+                        setWelcomeBanner((prev) =>
+                          prev ? { ...prev, copied: true } : prev
+                        );
+                      }}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                        padding: "0.42rem 0.85rem",
+                        borderRadius: "6px",
+                        background: "#ffffff",
+                        border: "1px solid #d1d5db",
+                        color: "#1f2937",
+                        fontSize: "0.78rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {welcomeBanner.copied ? <Check size={13} /> : <Copy size={13} />}
+                      <span>{welcomeBanner.copied ? "Copied!" : "Copy Message"}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {filteredRecruitment.length === 0 ? (
             <div
               className="glass-panel"
@@ -1240,11 +1746,63 @@ export default function MembersDashboard() {
                       {app.status !== "approved" && (
                         <button
                           type="button"
+                          disabled={sendingWelcomeKey === app.key}
                           onClick={() => handleUpdateAppStatus(app, "approved")}
                           className={styles.btnApprove}
                         >
-                          Approve Recruit
+                          {sendingWelcomeKey === app.key
+                            ? "Approving & Sending WhatsApp..."
+                            : autoSendWhatsApp
+                            ? "Approve & Send Welcome WhatsApp"
+                            : "Approve Recruit"}
                         </button>
+                      )}
+                      {app.status === "approved" && app.phone?.trim() && (
+                        <button
+                          type="button"
+                          disabled={sendingWelcomeKey === app.key}
+                          onClick={() => handleSendWelcomeToApp(app, false)}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "5px",
+                            padding: "0.45rem 0.85rem",
+                            borderRadius: "6px",
+                            border: "1px solid #15803d",
+                            background: "#f0fdf4",
+                            color: "#15803d",
+                            fontSize: "0.8rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <MessageCircle size={14} />
+                          <span>
+                            {sendingWelcomeKey === app.key
+                              ? "Sending..."
+                              : app.welcomeWhatsAppSentAt
+                              ? "Resend Welcome WhatsApp"
+                              : "Send Welcome WhatsApp"}
+                          </span>
+                        </button>
+                      )}
+                      {app.welcomeWhatsAppSentAt && (
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "4px",
+                            fontSize: "0.75rem",
+                            fontWeight: 700,
+                            color: "#15803d",
+                            background: "#dcfce7",
+                            padding: "0.28rem 0.6rem",
+                            borderRadius: "999px",
+                          }}
+                        >
+                          <Check size={12} />
+                          <span>WhatsApp Welcomed</span>
+                        </span>
                       )}
                       {app.status !== "rejected" && (
                         <button
@@ -1636,7 +2194,61 @@ export default function MembersDashboard() {
                   <div>
                     <strong>Password:</strong> {createdCredentials.password}
                   </div>
+                  {createdCredentials.phone && (
+                    <div>
+                      <strong>Phone:</strong> {createdCredentials.phone}
+                    </div>
+                  )}
                 </div>
+
+                {createWhatsAppStatus && (
+                  <div
+                    style={{
+                      padding: "0.65rem 0.85rem",
+                      borderRadius: "8px",
+                      background:
+                        createWhatsAppStatus.type === "success"
+                          ? "#dcfce7"
+                          : createWhatsAppStatus.type === "warning"
+                          ? "#fef3c7"
+                          : "#fee2e2",
+                      color:
+                        createWhatsAppStatus.type === "success"
+                          ? "#14532d"
+                          : createWhatsAppStatus.type === "warning"
+                          ? "#78350f"
+                          : "#991b1b",
+                      fontSize: "0.8rem",
+                      fontWeight: 600,
+                    }}
+                  >
+                    <div>{createWhatsAppStatus.text}</div>
+                    {createWhatsAppStatus.fallbackWaMeUrl && (
+                      <a
+                        href={createWhatsAppStatus.fallbackWaMeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                          marginTop: "0.4rem",
+                          padding: "0.35rem 0.7rem",
+                          borderRadius: "6px",
+                          background: "#15803d",
+                          color: "#ffffff",
+                          textDecoration: "none",
+                          fontWeight: 700,
+                          fontSize: "0.76rem",
+                        }}
+                      >
+                        <ExternalLink size={12} />
+                        <span>Open in WhatsApp</span>
+                      </a>
+                    )}
+                  </div>
+                )}
+
                 <div style={{ display: "flex", gap: "0.65rem", marginTop: "0.4rem", flexWrap: "wrap" }}>
                   <button
                     type="button"
@@ -1657,10 +2269,35 @@ export default function MembersDashboard() {
                     {copiedCreds ? <Check size={15} /> : <Copy size={15} />}
                     <span>{copiedCreds ? "Copied Credentials!" : "Copy Login Credentials"}</span>
                   </button>
+                  {createdCredentials.phone && (
+                    <button
+                      type="button"
+                      disabled={sendingCreateWhatsApp}
+                      onClick={handleSendCreateCredentialsWhatsApp}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        padding: "0.6rem 1.05rem",
+                        borderRadius: "8px",
+                        border: "1px solid #15803d",
+                        background: "#ffffff",
+                        color: "#15803d",
+                        fontWeight: 700,
+                        cursor: sendingCreateWhatsApp ? "wait" : "pointer",
+                      }}
+                    >
+                      <MessageCircle size={15} />
+                      <span>
+                        {sendingCreateWhatsApp ? "Sending..." : "Send Welcome on WhatsApp"}
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
                       setCreatedCredentials(null);
+                      setCreateWhatsAppStatus(null);
                       setCreateForm({
                         name: "",
                         email: "",
@@ -1925,6 +2562,31 @@ export default function MembersDashboard() {
                     </div>
                   </div>
                 )}
+
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "0.5rem",
+                    fontSize: "0.82rem",
+                    fontWeight: 700,
+                    color: "#15803d",
+                    cursor: "pointer",
+                    padding: "0.45rem 0.65rem",
+                    borderRadius: "8px",
+                    background: "#f0fdf4",
+                    border: "1px solid #bbf7d0",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={createSendWhatsApp}
+                    onChange={(e) => setCreateSendWhatsApp(e.target.checked)}
+                    style={{ accentColor: "#15803d" }}
+                  />
+                  <MessageCircle size={15} />
+                  <span>Auto-send WhatsApp welcome with login credentials (if phone provided)</span>
+                </label>
 
                 {createError && (
                   <div

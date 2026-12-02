@@ -71,10 +71,12 @@ export async function getOrCreateVapidKeys(): Promise<{
 }
 
 /**
- * Verifies a Firebase Auth ID token via Google Identity Toolkit and checks admin privileges.
+ * Verifies a Firebase Auth ID token via Google Identity Toolkit and checks admin privileges
+ * (or an optional delegated RBAC permission on users/{uid}.permissions).
  */
 export async function verifyAdminIdToken(
-  idToken: string
+  idToken: string,
+  options?: { requiredPermission?: string }
 ): Promise<{ uid: string; email: string }> {
   if (!idToken) {
     throw new Error("Missing authentication token.");
@@ -114,8 +116,18 @@ export async function verifyAdminIdToken(
   await ensureAgentAdminAuth();
   const db = getAgentDb();
   const userSnap = await getDoc(doc(db, "users", uid));
-  if (userSnap.exists() && userSnap.data()?.role === "admin") {
-    return { uid, email };
+  if (userSnap.exists()) {
+    const data = userSnap.data();
+    if (data?.role === "admin") {
+      return { uid, email };
+    }
+    if (
+      options?.requiredPermission &&
+      Array.isArray(data?.permissions) &&
+      data.permissions.includes(options.requiredPermission)
+    ) {
+      return { uid, email };
+    }
   }
 
   throw new Error("Administrator access required.");
