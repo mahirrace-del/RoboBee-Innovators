@@ -22,6 +22,7 @@ import {
   Lock,
   Mail,
   MessageCircle,
+  RefreshCw,
   ShieldCheck,
   UserCog,
   UserPlus,
@@ -39,6 +40,7 @@ import {
   buildWhatsAppDeepLink,
   DEFAULT_CLASS_SCHEDULE,
   DEFAULT_PORTAL_URL,
+  generateTemporaryPassword,
   WELCOME_SCHEDULE_STORAGE_KEY,
 } from "@/lib/welcomeMessage";
 import {
@@ -134,6 +136,31 @@ export default function MembersDashboard() {
   const [approvingAppKey, setApprovingAppKey] = useState<string | null>(null);
   const [welcomeBanner, setWelcomeBanner] = useState<WelcomeBannerState | null>(null);
   const [copiedCreateWelcome, setCopiedCreateWelcome] = useState(false);
+
+  // Admin Reset Member Password & Temporary Access Modal State
+  const [resetModalMember, setResetModalMember] = useState<{
+    id: string;
+    name?: string;
+    email?: string;
+    phone?: string;
+    memberCode?: string;
+  } | null>(null);
+  const [resetTempPassword, setResetTempPassword] = useState("");
+  const [resetBusy, setResetBusy] = useState<"temp_password" | "reset_email" | null>(null);
+  const [resetError, setResetError] = useState("");
+  const [resetNeedsServiceAccount, setResetNeedsServiceAccount] = useState(false);
+  const [resetResult, setResetResult] = useState<{
+    mode: "temp_password" | "reset_email";
+    memberName: string;
+    memberCode: string;
+    loginEmail: string;
+    phone: string;
+    tempPassword?: string;
+    instructionMessage: string;
+    waMeUrl: string;
+  } | null>(null);
+  const [copiedResetMsg, setCopiedResetMsg] = useState(false);
+  const [copiedResetPw, setCopiedResetPw] = useState(false);
 
   // Sync tab from URL query & restore saved next class schedule
   useEffect(() => {
@@ -686,6 +713,88 @@ export default function MembersDashboard() {
     navigator.clipboard?.writeText(text).then(() => setCopiedCreds(true));
   };
 
+  const handleOpenResetModal = (member: {
+    id: string;
+    name?: string;
+    email?: string;
+    phone?: string;
+    memberCode?: string;
+  }) => {
+    setResetModalMember(member);
+    setResetTempPassword(generateTemporaryPassword());
+    setResetError("");
+    setResetNeedsServiceAccount(false);
+    setResetResult(null);
+    setCopiedResetMsg(false);
+    setCopiedResetPw(false);
+  };
+
+  const handleCloseResetModal = () => {
+    if (resetBusy) return;
+    setResetModalMember(null);
+    setResetError("");
+    setResetNeedsServiceAccount(false);
+    setResetResult(null);
+  };
+
+  const handleExecutePasswordReset = async (mode: "temp_password" | "reset_email") => {
+    if (!currentUser || !resetModalMember) return;
+    const trimmedTemp = resetTempPassword.trim();
+    if (mode === "temp_password" && trimmedTemp.length < 6) {
+      setResetError("Temporary password must be at least 6 characters long.");
+      return;
+    }
+
+    setResetBusy(mode);
+    setResetError("");
+    setResetNeedsServiceAccount(false);
+    try {
+      const idToken = await currentUser.getIdToken();
+      const portalUrl =
+        typeof window !== "undefined"
+          ? `${window.location.origin}/portal`
+          : DEFAULT_PORTAL_URL;
+      const res = await fetch("/api/admin/reset-member-password", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          targetUid: resetModalMember.id,
+          mode,
+          tempPassword: mode === "temp_password" ? trimmedTemp : undefined,
+          portalUrl,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        if (data?.errorCode === "NO_SERVICE_ACCOUNT") {
+          setResetNeedsServiceAccount(true);
+        }
+        setResetError(data?.error || "Failed to reset member password.");
+        return;
+      }
+
+      setResetResult({
+        mode: data.mode,
+        memberName: data.memberName,
+        memberCode: data.memberCode,
+        loginEmail: data.loginEmail,
+        phone: data.phone || "",
+        tempPassword: data.tempPassword,
+        instructionMessage: data.instructionMessage,
+        waMeUrl: data.waMeUrl || "",
+      });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to reset member password.";
+      setResetError(msg);
+    } finally {
+      setResetBusy(null);
+    }
+  };
+
   if (!canAccess) {
     return (
       <div style={{ color: "#ff5555", padding: "2rem" }}>
@@ -1094,6 +1203,7 @@ export default function MembersDashboard() {
                             }}
                           >
                             <button
+                              type="button"
                               onClick={() => handleOpenRoleModal(u)}
                               style={{
                                 background: "rgba(168, 85, 247, 0.14)",
@@ -1110,6 +1220,31 @@ export default function MembersDashboard() {
                             >
                               🛡️ Access &amp; Roles
                             </button>
+
+                            {!isSelf && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenResetModal(u)}
+                                style={{
+                                  background: "rgba(245, 184, 0, 0.16)",
+                                  border: "1px solid rgba(217, 119, 6, 0.38)",
+                                  color: "#92400e",
+                                  padding: "0.4rem 0.75rem",
+                                  borderRadius: "6px",
+                                  cursor: "pointer",
+                                  fontSize: "0.8rem",
+                                  fontWeight: "700",
+                                  whiteSpace: "nowrap",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "0.3rem",
+                                }}
+                                title="Reset forgotten password & copy temporary access instructions"
+                              >
+                                <KeyRound size={13} />
+                                <span>Reset PW</span>
+                              </button>
+                            )}
 
                             <Link
                               href={`/dashboard/members/${u.id}`}
@@ -1240,11 +1375,28 @@ export default function MembersDashboard() {
 
                     <div className={styles.mobileActionsGrid}>
                       <button
+                        type="button"
                         onClick={() => handleOpenRoleModal(u)}
                         className={`${styles.mobileBtn} ${styles.roleBtn}`}
                       >
                         🛡️ Access &amp; Roles
                       </button>
+
+                      {!isSelf && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenResetModal(u)}
+                          className={styles.mobileBtn}
+                          style={{
+                            background: "rgba(245, 184, 0, 0.16)",
+                            border: "1px solid rgba(217, 119, 6, 0.38)",
+                            color: "#92400e",
+                            fontWeight: 700,
+                          }}
+                        >
+                          🔑 Reset Password
+                        </button>
+                      )}
 
                       <Link
                         href={`/dashboard/members/${u.id}`}
@@ -3027,6 +3179,417 @@ export default function MembersDashboard() {
                   </button>
                 </div>
               </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Admin Reset Member Password & Temporary Access Modal */}
+      {resetModalMember && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0, 0, 0, 0.72)",
+            backdropFilter: "blur(5px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1050,
+            padding: "1rem",
+          }}
+        >
+          <div
+            className="glass-panel"
+            style={{
+              maxWidth: "580px",
+              width: "100%",
+              maxHeight: "92vh",
+              overflowY: "auto",
+              padding: "1.75rem",
+              borderRadius: "14px",
+              background: "#ffffff",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                marginBottom: "1rem",
+              }}
+            >
+              <div>
+                <h2 style={{ fontSize: "1.3rem", color: "#27211d", margin: "0 0 0.25rem 0", display: "flex", alignItems: "center", gap: "0.45rem" }}>
+                  <KeyRound size={20} color="#6B0F24" />
+                  <span>Reset Member Password &amp; Temporary Access</span>
+                </h2>
+                <p style={{ color: "#6f665e", fontSize: "0.85rem", margin: 0 }}>
+                  Issue a temporary password or send a Firebase reset email, then copy the step-by-step instructions to send to the member.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseResetModal}
+                disabled={Boolean(resetBusy)}
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: "#6f665e",
+                  fontSize: "1.5rem",
+                  cursor: "pointer",
+                }}
+                aria-label="Close password reset modal"
+              >
+                &times;
+              </button>
+            </div>
+
+            {/* Member Info Strip */}
+            <div
+              style={{
+                padding: "0.8rem 1rem",
+                borderRadius: "10px",
+                background: "#faf8f4",
+                border: "1px solid #e5dccf",
+                marginBottom: "1rem",
+                fontSize: "0.85rem",
+                color: "#27211d",
+                lineHeight: 1.5,
+              }}
+            >
+              <div>
+                <strong>Member:</strong> {resetModalMember.name || "Member"}{" "}
+                {resetModalMember.memberCode ? `(${resetModalMember.memberCode})` : ""}
+              </div>
+              <div>
+                <strong>Login Email:</strong> {resetModalMember.email || "No email"}
+              </div>
+              {resetModalMember.phone && (
+                <div>
+                  <strong>WhatsApp / Phone:</strong> {resetModalMember.phone}
+                </div>
+              )}
+            </div>
+
+            {resetResult ? (
+              <div
+                style={{
+                  padding: "1.25rem",
+                  borderRadius: "12px",
+                  background: "#f0fdf4",
+                  border: "1px solid #86efac",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.8rem",
+                }}
+              >
+                <div style={{ fontWeight: 800, color: "#166534", fontSize: "1.05rem" }}>
+                  {resetResult.mode === "temp_password"
+                    ? "Temporary Access Ready ✓"
+                    : "Password Reset Email Sent ✓"}
+                </div>
+
+                <div style={{ fontSize: "0.88rem", color: "#14532d", lineHeight: 1.6 }}>
+                  <div>
+                    <strong>Member ID:</strong> {resetResult.memberCode}
+                  </div>
+                  <div>
+                    <strong>Login Email:</strong> {resetResult.loginEmail}
+                  </div>
+                  {resetResult.tempPassword && (
+                    <div
+                      style={{
+                        marginTop: "0.35rem",
+                        padding: "0.5rem 0.75rem",
+                        borderRadius: "8px",
+                        background: "#ffffff",
+                        border: "1px solid #86efac",
+                        display: "inline-block",
+                      }}
+                    >
+                      <strong>Temporary Password:</strong>{" "}
+                      <code style={{ fontSize: "1rem", fontWeight: 800, color: "#6B0F24" }}>
+                        {resetResult.tempPassword}
+                      </code>
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#166534" }}>
+                  Copy-and-Paste Message with Next-Step Instructions:
+                </div>
+                <textarea
+                  readOnly
+                  rows={11}
+                  value={resetResult.instructionMessage}
+                  onClick={(e) => (e.target as HTMLTextAreaElement).select()}
+                  style={{
+                    width: "100%",
+                    padding: "0.75rem 0.85rem",
+                    borderRadius: "8px",
+                    border: "1px solid #bbf7d0",
+                    background: "#ffffff",
+                    color: "#1f2937",
+                    fontFamily: "inherit",
+                    fontSize: "0.8rem",
+                    lineHeight: 1.5,
+                    resize: "vertical",
+                  }}
+                />
+
+                <div style={{ display: "flex", gap: "0.55rem", flexWrap: "wrap", alignItems: "center" }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(resetResult.instructionMessage).then(() => {
+                        setCopiedResetMsg(true);
+                        window.setTimeout(() => setCopiedResetMsg(false), 2500);
+                      });
+                    }}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      padding: "0.6rem 1.05rem",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "#15803d",
+                      color: "#fff",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {copiedResetMsg ? <Check size={15} /> : <Copy size={15} />}
+                    <span>
+                      {copiedResetMsg
+                        ? "Copied Message & Instructions!"
+                        : "Copy Full Message & Instructions"}
+                    </span>
+                  </button>
+
+                  {resetResult.tempPassword && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(resetResult.tempPassword || "").then(() => {
+                          setCopiedResetPw(true);
+                          window.setTimeout(() => setCopiedResetPw(false), 2500);
+                        });
+                      }}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        padding: "0.6rem 0.95rem",
+                        borderRadius: "8px",
+                        border: "1px solid #15803d",
+                        background: "#ffffff",
+                        color: "#15803d",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {copiedResetPw ? <Check size={15} /> : <Copy size={15} />}
+                      <span>{copiedResetPw ? "Copied Password!" : "Copy Password Only"}</span>
+                    </button>
+                  )}
+
+                  {resetResult.waMeUrl && (
+                    <a
+                      href={resetResult.waMeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        padding: "0.6rem 0.95rem",
+                        borderRadius: "8px",
+                        border: "1px solid #15803d",
+                        background: "#ffffff",
+                        color: "#15803d",
+                        fontWeight: 700,
+                        textDecoration: "none",
+                      }}
+                    >
+                      <MessageCircle size={15} />
+                      <span>Send via WhatsApp</span>
+                      <ExternalLink size={12} />
+                    </a>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "0.25rem" }}>
+                  <button
+                    type="button"
+                    onClick={handleCloseResetModal}
+                    style={{
+                      padding: "0.55rem 1.1rem",
+                      borderRadius: "8px",
+                      border: "1px solid #86efac",
+                      background: "#ffffff",
+                      color: "#166534",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+                <div>
+                  <label
+                    style={{
+                      display: "block",
+                      fontSize: "0.82rem",
+                      fontWeight: 700,
+                      color: "#27211d",
+                      marginBottom: "0.35rem",
+                    }}
+                  >
+                    Temporary Password (min 6 chars — member will be prompted to change it)
+                  </label>
+                  <div style={{ display: "flex", gap: "0.5rem" }}>
+                    <input
+                      type="text"
+                      value={resetTempPassword}
+                      onChange={(e) => setResetTempPassword(e.target.value)}
+                      className={styles.input}
+                      style={{
+                        flex: 1,
+                        padding: "0.62rem 0.85rem",
+                        borderRadius: "8px",
+                        border: "1px solid #dfd7cc",
+                        background: "#ffffff",
+                        color: "#27211d",
+                        fontFamily: "monospace",
+                        fontSize: "0.95rem",
+                        fontWeight: 700,
+                      }}
+                      placeholder="RB-XXXXXXXX"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setResetTempPassword(generateTemporaryPassword())}
+                      disabled={Boolean(resetBusy)}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.35rem",
+                        padding: "0.62rem 0.9rem",
+                        borderRadius: "8px",
+                        border: "1px solid #dfd7cc",
+                        background: "#faf8f4",
+                        color: "#27211d",
+                        fontWeight: 600,
+                        fontSize: "0.82rem",
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      <RefreshCw size={14} />
+                      <span>Regenerate</span>
+                    </button>
+                  </div>
+                </div>
+
+                {resetError && (
+                  <div
+                    style={{
+                      padding: "0.75rem 0.9rem",
+                      borderRadius: "8px",
+                      background: resetNeedsServiceAccount ? "#fffbeb" : "#fef2f2",
+                      border: `1px solid ${resetNeedsServiceAccount ? "#fcd34d" : "#fca5a5"}`,
+                      color: resetNeedsServiceAccount ? "#78350f" : "#991b1b",
+                      fontSize: "0.83rem",
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    {resetError}
+                  </div>
+                )}
+
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+                  <button
+                    type="button"
+                    onClick={() => handleExecutePasswordReset("temp_password")}
+                    disabled={Boolean(resetBusy)}
+                    style={{
+                      width: "100%",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: "0.5rem",
+                      padding: "0.75rem 1.15rem",
+                      borderRadius: "8px",
+                      border: "none",
+                      background: "#6B0F24",
+                      color: "#ffffff",
+                      fontWeight: 750,
+                      fontSize: "0.9rem",
+                      cursor: resetBusy ? "wait" : "pointer",
+                    }}
+                  >
+                    <KeyRound size={16} />
+                    <span>
+                      {resetBusy === "temp_password"
+                        ? "Applying Temporary Password..."
+                        : "Generate & Apply Temporary Password"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExecutePasswordReset("reset_email")}
+                    disabled={Boolean(resetBusy)}
+                    style={{
+                      width: "100%",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: "0.5rem",
+                      padding: "0.68rem 1.15rem",
+                      borderRadius: "8px",
+                      border: "1px solid #dfd7cc",
+                      background: "#faf8f4",
+                      color: "#27211d",
+                      fontWeight: 700,
+                      fontSize: "0.86rem",
+                      cursor: resetBusy ? "wait" : "pointer",
+                    }}
+                  >
+                    <Mail size={15} />
+                    <span>
+                      {resetBusy === "reset_email"
+                        ? "Sending Reset Email..."
+                        : "Send Official Reset Email Link Instead"}
+                    </span>
+                  </button>
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                  <button
+                    type="button"
+                    onClick={handleCloseResetModal}
+                    disabled={Boolean(resetBusy)}
+                    style={{
+                      padding: "0.55rem 1rem",
+                      borderRadius: "8px",
+                      border: "1px solid #dfd7cc",
+                      background: "#ffffff",
+                      color: "#6f665e",
+                      fontWeight: 600,
+                      fontSize: "0.83rem",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         </div>

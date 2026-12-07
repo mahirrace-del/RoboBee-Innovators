@@ -205,8 +205,21 @@ export default function PortalLogin() {
           <button type="submit" className={styles.submitBtn} disabled={loading}>
             {loading ? "Authenticating..." : "Sign In"}
           </button>
-          
-          <div style={{ marginTop: '1.5rem', textAlign: 'center' }}>
+
+          <p
+            style={{
+              marginTop: "0.85rem",
+              marginBottom: 0,
+              textAlign: "center",
+              fontSize: "0.82rem",
+              color: "var(--text-secondary)",
+              lineHeight: 1.45,
+            }}
+          >
+            Forgot your password? Contact your RoboBee Admin on WhatsApp for temporary login access.
+          </p>
+
+          <div style={{ marginTop: '1rem', textAlign: 'center' }}>
             <Link href="/recruitment" style={{ color: 'var(--accent-primary)', fontSize: '0.9rem', textDecoration: 'underline' }}>
               Don't have an account? Apply to join here.
             </Link>

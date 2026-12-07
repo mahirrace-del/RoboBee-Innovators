@@ -632,7 +632,48 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </header>
 
-        <main className={styles.mainContent}>{children}</main>
+        <main className={styles.mainContent}>
+          {userData?.mustChangePassword && pathname !== "/dashboard/profile" && (
+            <div
+              style={{
+                background: "#fffbeb",
+                border: "1px solid #fcd34d",
+                borderLeft: "4px solid #d97706",
+                color: "#78350f",
+                padding: "0.8rem 1rem",
+                borderRadius: "10px",
+                marginBottom: "1rem",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "0.75rem",
+                fontSize: "0.86rem",
+              }}
+            >
+              <div>
+                <strong>Temporary Password Active:</strong> Please update your password in{" "}
+                <strong>My Profile &amp; Login Settings</strong> to secure your account.
+              </div>
+              <Link
+                href="/dashboard/profile"
+                style={{
+                  background: "#6B0F24",
+                  color: "#ffffff",
+                  padding: "0.42rem 0.85rem",
+                  borderRadius: "7px",
+                  fontSize: "0.8rem",
+                  fontWeight: 700,
+                  textDecoration: "none",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                Update Password Now &rarr;
+              </Link>
+            </div>
+          )}
+          {children}
+        </main>
       </div>
 
       {/* Autonomous Website Operations AI Copilot Drawer */}

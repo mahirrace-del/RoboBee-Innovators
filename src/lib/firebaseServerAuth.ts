@@ -423,3 +423,57 @@ export function ensureMemberCode(existingCode: string | undefined | null, uid: s
   if (clean) return clean;
   return `RB-${uid.slice(0, 6).toUpperCase()}`;
 }
+
+/**
+ * Triggers Firebase's official PASSWORD_RESET email for the specified user email.
+ */
+export async function sendFirebasePasswordResetEmail(
+  email: string
+): Promise<{ ok: boolean; errorCode?: string; errorMessage?: string }> {
+  const cleanEmail = (email || "").trim().toLowerCase();
+  if (!cleanEmail) {
+    return {
+      ok: false,
+      errorCode: "INVALID_EMAIL",
+      errorMessage: "A valid email address is required.",
+    };
+  }
+
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${encodeURIComponent(FIREBASE_API_KEY)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestType: "PASSWORD_RESET",
+          email: cleanEmail,
+        }),
+        cache: "no-store",
+      }
+    );
+
+    const data = await res.json();
+    if (!res.ok) {
+      const code = String(data?.error?.message || String(res.status));
+      return {
+        ok: false,
+        errorCode: code,
+        errorMessage:
+          code === "EMAIL_NOT_FOUND"
+            ? "No Firebase Auth account exists for this email address."
+            : code || "Failed to send Firebase password reset email.",
+      };
+    }
+
+    return { ok: true };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Failed to request Firebase password reset email.";
+    return {
+      ok: false,
+      errorCode: "IDENTITY_TOOLKIT_ERROR",
+      errorMessage: message,
+    };
+  }
+}

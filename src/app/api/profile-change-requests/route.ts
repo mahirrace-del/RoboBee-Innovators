@@ -331,6 +331,58 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    let passwordUpdatedImmediately = false;
+    let remainingPasswordChangeRequested = passwordChangeRequested;
+
+    // If the member is currently on an admin-issued temporary password, let them replace it immediately
+    if (passwordChangeRequested && Boolean(userData.mustChangePassword)) {
+      if (hasFirebaseServiceAccount()) {
+        const saRes = await updateFirebaseUserWithServiceAccount({
+          uid: caller.uid,
+          password: newPassword,
+        });
+        if (!saRes.ok) {
+          return NextResponse.json(
+            { ok: false, error: saRes.errorMessage || "Failed to update password in Firebase Auth." },
+            { status: 400 }
+          );
+        }
+      } else {
+        const tkRes = await updateFirebaseUserWithUserToken({
+          idToken: verifiedSignInToken,
+          password: newPassword,
+        });
+        if (!tkRes.ok) {
+          return NextResponse.json(
+            { ok: false, error: tkRes.errorMessage || "Failed to update password in Firebase Auth." },
+            { status: 400 }
+          );
+        }
+      }
+
+      await setDoc(
+        userRef,
+        {
+          mustChangePassword: false,
+          passwordChangedAt: nowIso,
+          updatedAt: nowIso,
+        },
+        { merge: true }
+      );
+
+      passwordUpdatedImmediately = true;
+      remainingPasswordChangeRequested = false;
+
+      if (changedFields.length === 0) {
+        return NextResponse.json({
+          ok: true,
+          appliedImmediately: true,
+          passwordUpdatedImmediately: true,
+          changedFields: [],
+        });
+      }
+    }
+
     // Standard Member approval-queue flow: cancel any prior pending requests for this member first
     const existingPendingSnap = await getDocs(
       query(
@@ -364,16 +416,16 @@ export async function POST(req: NextRequest) {
       requestedValues,
       changedFields,
       emailChangeRequested,
-      passwordChangeRequested,
+      passwordChangeRequested: remainingPasswordChangeRequested,
       status: "pending",
       createdAt: nowIso,
     });
 
-    if (requiresCredentialCheck) {
+    if (emailChangeRequested || remainingPasswordChangeRequested) {
       const secretPayload: Record<string, string> = {
-        currentPassword,
+        currentPassword: passwordUpdatedImmediately ? newPassword : currentPassword,
       };
-      if (passwordChangeRequested) {
+      if (remainingPasswordChangeRequested) {
         secretPayload.newPassword = newPassword;
       }
       await setDoc(doc(db, "profile_change_secrets", requestId), {
@@ -390,7 +442,7 @@ export async function POST(req: NextRequest) {
 
     const changeSummaryParts = [
       ...changedFields.map((f) => f),
-      ...(passwordChangeRequested ? ["password"] : []),
+      ...(remainingPasswordChangeRequested ? ["password"] : []),
     ];
     const changeSummary = changeSummaryParts.join(", ");
 
@@ -413,7 +465,7 @@ export async function POST(req: NextRequest) {
           memberCode,
           changedFields,
           emailChangeRequested,
-          passwordChangeRequested,
+          passwordChangeRequested: remainingPasswordChangeRequested,
         },
       }),
       sendPushToAllAdmins({
@@ -430,7 +482,8 @@ export async function POST(req: NextRequest) {
       memberCode,
       changedFields,
       emailChangeRequested,
-      passwordChangeRequested,
+      passwordChangeRequested: remainingPasswordChangeRequested,
+      passwordUpdatedImmediately,
     });
   } catch (err: any) {
     console.error("[Profile Change Requests POST] Error:", err);

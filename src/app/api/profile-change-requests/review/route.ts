@@ -286,6 +286,9 @@ export async function POST(req: NextRequest) {
         emailVerificationPending: emailChangeRequested
           ? Boolean(verificationEmailSent)
           : Boolean(userData.emailVerificationPending),
+        ...(passwordChangeRequested
+          ? { mustChangePassword: false, passwordChangedAt: nowIso }
+          : {}),
         updatedAt: nowIso,
       },
       { merge: true }

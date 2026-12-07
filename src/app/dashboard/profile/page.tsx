@@ -185,7 +185,14 @@ export default function ProfilePage() {
       setNewPassword("");
       setConfirmNewPassword("");
 
-      if (data.appliedImmediately) {
+      if (data.passwordUpdatedImmediately && data.appliedImmediately) {
+        setFeedback({
+          type: "success",
+          title: "New Password Saved ✓",
+          message:
+            "Your new password is active right away. You can sign in with it from now on.",
+        });
+      } else if (data.appliedImmediately) {
         setFeedback({
           type: "success",
           title: "Admin Profile Updated ✓",
@@ -197,9 +204,12 @@ export default function ProfilePage() {
         await loadMyRequests();
         setFeedback({
           type: "success",
-          title: "Change Request Submitted for Approval ✓",
-          message:
-            "Your requested updates have been sent to the Admin team. Once approved, all updated details (including your new email/password) will take effect on the server.",
+          title: data.passwordUpdatedImmediately
+            ? "Password Updated & Profile Request Submitted ✓"
+            : "Change Request Submitted for Approval ✓",
+          message: data.passwordUpdatedImmediately
+            ? "Your new password is active immediately! Your other profile updates have been sent to the Admin team for approval."
+            : "Your requested updates have been sent to the Admin team. Once approved, all updated details (including your new email/password) will take effect on the server.",
         });
       }
     } catch (error: any) {
@@ -282,6 +292,33 @@ export default function ProfilePage() {
             Your account has been created. Please wait for an Admin to verify your recruitment and
             grant you full access to the portal.
           </p>
+        </div>
+      )}
+
+      {userData?.mustChangePassword && (
+        <div
+          style={{
+            background: "#fffbeb",
+            border: "1px solid #fcd34d",
+            borderLeft: "4px solid #d97706",
+            padding: "1rem 1.15rem",
+            borderRadius: "10px",
+            marginBottom: "1.35rem",
+            color: "#78350f",
+            fontSize: "0.88rem",
+            lineHeight: 1.5,
+          }}
+        >
+          <div style={{ fontWeight: 800, display: "flex", alignItems: "center", gap: "6px" }}>
+            <KeyRound size={16} />
+            <span>Temporary Password Active — Set Your Own Password</span>
+          </div>
+          <div style={{ marginTop: "0.3rem" }}>
+            An Administrator issued you temporary login access. Under{" "}
+            <strong>Password &amp; Login Security</strong> below, enter your temporary password as{" "}
+            <strong>Current Password</strong> and choose your own new password. Your new password
+            takes effect immediately, and you can also update any other profile info on this page.
+          </div>
         </div>
       )}
 
