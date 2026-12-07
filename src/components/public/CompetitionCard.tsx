@@ -1,5 +1,6 @@
 import { CalendarDays, MapPin, Trophy, ArrowRight } from "lucide-react";
 import styles from "./public-cards.module.css";
+import type { CustomCompetitionField } from "@/lib/competitionFormFields";
 
 export interface Segment {
   id: string;
@@ -20,6 +21,8 @@ export interface CompetitionCardItem {
   maxParticipants?: number;
   visibility?: string;
   status?: string;
+  requiredFormFields?: string[];
+  customFormFields?: CustomCompetitionField[];
 }
 
 interface CompetitionCardProps {

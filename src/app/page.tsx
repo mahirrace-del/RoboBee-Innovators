@@ -32,6 +32,12 @@ import {
   DEFAULT_COMPETITIONS,
   DEFAULT_MARQUEES,
 } from "@/lib/publicSiteDefaults";
+import {
+  COMPETITION_FORM_FIELDS,
+  getCompetitionRequiredFields,
+  getCompetitionCustomFields,
+  getFieldLabel,
+} from "@/lib/competitionFormFields";
 
 const InteractiveRobotScene = dynamic(
   () => import("@/components/public/InteractiveRobotScene"),
@@ -87,6 +93,7 @@ export default function Home() {
   const [regInstitution, setRegInstitution] = useState("");
   const [regTeamName, setRegTeamName] = useState("");
   const [regNotes, setRegNotes] = useState("");
+  const [regExtraValues, setRegExtraValues] = useState<Record<string, string>>({});
   const [regAgreed, setRegAgreed] = useState(false);
   const [isSubmittingReg, setIsSubmittingReg] = useState(false);
   const [regSuccess, setRegSuccess] = useState(false);
@@ -205,6 +212,7 @@ export default function Home() {
     setSelectedComp(comp);
     const firstSegId = comp.segments && comp.segments.length > 0 ? comp.segments[0].id : "default";
     setSelectedSegmentId(firstSegId);
+    setRegExtraValues({});
     setRegAgreed(false);
     setRegSuccess(false);
     setRegError("");
@@ -218,10 +226,13 @@ export default function Home() {
     setRegInstitution("");
     setRegTeamName("");
     setRegNotes("");
+    setRegExtraValues({});
     setRegAgreed(false);
     setRegSuccess(false);
     setRegError("");
   };
+
+  const PUBLIC_BASE_FIELD_KEYS = ["fullName", "contactNumber", "email", "institution", "teamName"];
 
   const handleSubmitRegistration = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -236,6 +247,53 @@ export default function Home() {
     }
 
     if (!selectedComp) return;
+
+    const compRequiredKeys = getCompetitionRequiredFields(selectedComp);
+    const compCustomFields = getCompetitionCustomFields(selectedComp);
+    const missingFields: string[] = [];
+
+    if (compRequiredKeys.includes("email") && !regEmail.trim()) {
+      missingFields.push("Email Address");
+    }
+    if (compRequiredKeys.includes("institution") && !regInstitution.trim()) {
+      missingFields.push("Institution Name");
+    }
+    if (compRequiredKeys.includes("teamName") && !regTeamName.trim()) {
+      missingFields.push("Team Name");
+    }
+
+    const extraKeys = compRequiredKeys.filter((k) => !PUBLIC_BASE_FIELD_KEYS.includes(k));
+    const formResponses: Record<string, string> = {};
+    if (regName.trim()) formResponses.fullName = regName.trim();
+    if (regPhone.trim()) formResponses.contactNumber = regPhone.trim();
+    if (regEmail.trim()) formResponses.email = regEmail.trim();
+    if (regInstitution.trim()) formResponses.institution = regInstitution.trim();
+    if (regTeamName.trim()) formResponses.teamName = regTeamName.trim();
+
+    for (const key of extraKeys) {
+      const val = (regExtraValues[key] || "").trim();
+      if (!val) {
+        missingFields.push(getFieldLabel(key));
+      } else {
+        formResponses[key] = val;
+      }
+    }
+
+    const customFieldLabels: Record<string, string> = {};
+    for (const cf of compCustomFields) {
+      customFieldLabels[cf.id] = cf.label;
+      const val = (regExtraValues[cf.id] || "").trim();
+      if (cf.required && !val) {
+        missingFields.push(cf.label);
+      } else if (val) {
+        formResponses[cf.id] = val;
+      }
+    }
+
+    if (missingFields.length > 0) {
+      setRegError(`Please complete all required fields: ${missingFields.join(", ")}`);
+      return;
+    }
 
     try {
       setIsSubmittingReg(true);
@@ -265,6 +323,8 @@ export default function Home() {
         teamName: regTeamName.trim(),
         experience: regNotes.trim(),
         notes: regNotes.trim(),
+        formResponses,
+        ...(Object.keys(customFieldLabels).length > 0 ? { customFieldLabels } : {}),
         submittedAt: serverTimestamp(),
         createdAt: serverTimestamp(),
         status: "pending",
@@ -716,41 +776,163 @@ export default function Home() {
                 </div>
 
                 {/* Email */}
-                <div className={styles.modalFormGroup}>
-                  <label className={styles.modalLabel}>Email Address (Optional)</label>
-                  <input
-                    type="email"
-                    placeholder="e.g. student@school.edu.bd"
-                    value={regEmail}
-                    onChange={(e) => setRegEmail(e.target.value)}
-                    className={styles.modalInput}
-                  />
-                </div>
+                {(() => {
+                  const reqKeys = getCompetitionRequiredFields(selectedComp);
+                  const customFields = getCompetitionCustomFields(selectedComp);
+                  const isEmailRequired = reqKeys.includes("email");
+                  const isInstRequired = reqKeys.includes("institution");
+                  const isTeamRequired = reqKeys.includes("teamName");
+                  const extraFieldKeys = reqKeys.filter((k) => !PUBLIC_BASE_FIELD_KEYS.includes(k));
 
-                {/* Institution & Team Name */}
-                <div className={styles.modalTwoColGrid}>
-                  <div className={styles.modalFormGroup}>
-                    <label className={styles.modalLabel}>School / College / Univ</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Narayanganj Govt. College"
-                      value={regInstitution}
-                      onChange={(e) => setRegInstitution(e.target.value)}
-                      className={styles.modalInput}
-                    />
-                  </div>
+                  return (
+                    <>
+                      <div className={styles.modalFormGroup}>
+                        <label className={styles.modalLabel}>
+                          Email Address {isEmailRequired ? "*" : "(Optional)"}
+                        </label>
+                        <input
+                          type="email"
+                          required={isEmailRequired}
+                          placeholder="e.g. student@school.edu.bd"
+                          value={regEmail}
+                          onChange={(e) => setRegEmail(e.target.value)}
+                          className={styles.modalInput}
+                        />
+                      </div>
 
-                  <div className={styles.modalFormGroup}>
-                    <label className={styles.modalLabel}>Team / Robot Name</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. TurboBee MK-1"
-                      value={regTeamName}
-                      onChange={(e) => setRegTeamName(e.target.value)}
-                      className={styles.modalInput}
-                    />
-                  </div>
-                </div>
+                      {/* Institution & Team Name */}
+                      <div className={styles.modalTwoColGrid}>
+                        <div className={styles.modalFormGroup}>
+                          <label className={styles.modalLabel}>
+                            School / College / Univ {isInstRequired ? "*" : ""}
+                          </label>
+                          <input
+                            type="text"
+                            required={isInstRequired}
+                            placeholder="e.g. Narayanganj Govt. College"
+                            value={regInstitution}
+                            onChange={(e) => setRegInstitution(e.target.value)}
+                            className={styles.modalInput}
+                          />
+                        </div>
+
+                        <div className={styles.modalFormGroup}>
+                          <label className={styles.modalLabel}>
+                            Team / Robot Name {isTeamRequired ? "*" : ""}
+                          </label>
+                          <input
+                            type="text"
+                            required={isTeamRequired}
+                            placeholder="e.g. TurboBee MK-1"
+                            value={regTeamName}
+                            onChange={(e) => setRegTeamName(e.target.value)}
+                            className={styles.modalInput}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Extra Admin-Configured Fields */}
+                      {extraFieldKeys.map((fieldKey) => {
+                        const fieldDef = COMPETITION_FORM_FIELDS.find((f) => f.key === fieldKey);
+                        if (!fieldDef) return null;
+                        const val = regExtraValues[fieldKey] ?? "";
+                        return (
+                          <div key={fieldKey} className={styles.modalFormGroup}>
+                            <label className={styles.modalLabel}>{fieldDef.label} *</label>
+                            {fieldDef.type === "select" ? (
+                              <select
+                                required
+                                value={val}
+                                onChange={(e) =>
+                                  setRegExtraValues((prev) => ({ ...prev, [fieldKey]: e.target.value }))
+                                }
+                                className={styles.modalInput}
+                              >
+                                <option value="">Select {fieldDef.label}...</option>
+                                {(fieldDef.options || []).map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : fieldDef.type === "textarea" ? (
+                              <textarea
+                                required
+                                placeholder={fieldDef.placeholder}
+                                value={val}
+                                onChange={(e) =>
+                                  setRegExtraValues((prev) => ({ ...prev, [fieldKey]: e.target.value }))
+                                }
+                                className={styles.modalTextarea}
+                              />
+                            ) : (
+                              <input
+                                type={fieldDef.type}
+                                required
+                                placeholder={fieldDef.placeholder}
+                                value={val}
+                                onChange={(e) =>
+                                  setRegExtraValues((prev) => ({ ...prev, [fieldKey]: e.target.value }))
+                                }
+                                className={styles.modalInput}
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      {/* Custom Extra Fields */}
+                      {customFields.map((cf) => {
+                        const val = regExtraValues[cf.id] ?? "";
+                        return (
+                          <div key={cf.id} className={styles.modalFormGroup}>
+                            <label className={styles.modalLabel}>
+                              {cf.label} {cf.required ? "*" : "(Optional)"}
+                            </label>
+                            {cf.type === "select" ? (
+                              <select
+                                required={cf.required}
+                                value={val}
+                                onChange={(e) =>
+                                  setRegExtraValues((prev) => ({ ...prev, [cf.id]: e.target.value }))
+                                }
+                                className={styles.modalInput}
+                              >
+                                <option value="">Select {cf.label}...</option>
+                                {(cf.options || []).map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : cf.type === "textarea" ? (
+                              <textarea
+                                required={cf.required}
+                                placeholder={cf.placeholder || `Enter ${cf.label}`}
+                                value={val}
+                                onChange={(e) =>
+                                  setRegExtraValues((prev) => ({ ...prev, [cf.id]: e.target.value }))
+                                }
+                                className={styles.modalTextarea}
+                              />
+                            ) : (
+                              <input
+                                type="text"
+                                required={cf.required}
+                                placeholder={cf.placeholder || `Enter ${cf.label}`}
+                                value={val}
+                                onChange={(e) =>
+                                  setRegExtraValues((prev) => ({ ...prev, [cf.id]: e.target.value }))
+                                }
+                                className={styles.modalInput}
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </>
+                  );
+                })()}
 
                 {/* Notes */}
                 <div className={styles.modalFormGroup}>

@@ -293,3 +293,144 @@
 .applyBtn:disabled { cursor: not-allowed; opacity: .6; }
 .input { background: #fff; }
 .input:focus-visible, .segmentRadioInput:focus-visible { outline: 3px solid rgba(173,123,43,.4); outline-offset: 2px; }
+
+/* Dynamic Member Application Modal */
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(24, 18, 16, 0.58);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  z-index: 1200;
+}
+
+.modalCard {
+  width: 100%;
+  max-width: 680px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #ffffff;
+  color: #302624;
+  border: 1px solid #e9e1d8;
+  border-top: 4px solid #70263a;
+  border-radius: 16px;
+  padding: 1.5rem;
+  box-shadow: 0 24px 48px rgba(32, 20, 15, 0.25);
+}
+
+.modalHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  padding-bottom: 0.9rem;
+  margin-bottom: 0.9rem;
+  border-bottom: 1px solid #e9e1d8;
+}
+
+.modalCloseBtn {
+  background: #fbf8f3;
+  color: #6f665e;
+  border: 1px solid #e9e1d8;
+  border-radius: 8px;
+  padding: 0.4rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modalCloseBtn:hover:not(:disabled) {
+  color: #27211d;
+  border-color: #c79a42;
+}
+
+.modalError {
+  background: rgba(220, 38, 38, 0.1);
+  border: 1px solid rgba(220, 38, 38, 0.3);
+  color: #b91c1c;
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
+
+.modalFieldsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.modalField {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.modalFieldFull {
+  grid-column: 1 / -1;
+}
+
+.modalLabel {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #3d312c;
+}
+
+.modalFooter {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 1.35rem;
+  padding-top: 1rem;
+  border-top: 1px solid #e9e1d8;
+}
+
+.submittedInfoToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 6px;
+  background: #fbf8f3;
+  border: 1px solid #e9e1d8;
+  color: #70263a;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.submittedInfoBox {
+  margin-top: 0.55rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 8px;
+  background: #fbf8f3;
+  border: 1px solid #e9e1d8;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.submittedInfoRow {
+  font-size: 0.8rem;
+  color: #302624;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.submittedInfoLabel {
+  font-weight: 700;
+  color: #6f665e;
+}
+
+@media (max-width: 600px) {
+  .modalFieldsGrid {
+    grid-template-columns: 1fr;
+  }
+  .modalCard {
+    padding: 1.15rem;
+  }
+}

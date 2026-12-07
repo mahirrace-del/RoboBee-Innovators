@@ -17,8 +17,20 @@ import {
   Cpu,
   ExternalLink,
   PlusCircle,
+  X,
+  ClipboardList,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { SUB_TEAM_ROLES, SubTeamRoleType, ProjectVaultAsset } from "@/lib/portalRelations";
+import {
+  COMPETITION_FORM_FIELDS,
+  CustomCompetitionField,
+  getCompetitionRequiredFields,
+  getCompetitionCustomFields,
+  getFieldLabel,
+  getInitialMemberFormValues,
+} from "@/lib/competitionFormFields";
 
 interface Segment {
   id: string;
@@ -37,6 +49,17 @@ export default function CompetitionsPage() {
   const [competitionApplications, setCompetitionApplications] = useState<any[]>([]);
   const [selectedSegments, setSelectedSegments] = useState<{ [compId: string]: string }>({});
   const [applyingSegmentId, setApplyingSegmentId] = useState<string | null>(null);
+
+  // Dynamic competition application form modal state
+  const [applyModal, setApplyModal] = useState<{
+    comp: { id: string; name: string; fee?: number; maxParticipants?: number; segments?: Segment[]; requiredFormFields?: string[]; customFormFields?: CustomCompetitionField[] };
+    segment: Segment;
+    requiredFieldKeys: string[];
+    customFields: CustomCompetitionField[];
+  } | null>(null);
+  const [applyFormValues, setApplyFormValues] = useState<Record<string, string>>({});
+  const [applyFormError, setApplyFormError] = useState("");
+  const [expandedMyAppId, setExpandedMyAppId] = useState<string | null>(null);
 
   // Payment form state
   const [activePaymentCompId, setActivePaymentCompId] = useState<string | null>(null);
@@ -105,7 +128,59 @@ export default function CompetitionsPage() {
     };
   }, [user]);
 
-  const handleApply = async (comp: any) => {
+  const submitCompetitionApplication = async (
+    comp: { id: string; name: string },
+    selectedSeg: Segment,
+    formResponses?: Record<string, string>,
+    customFieldLabels?: Record<string, string>
+  ) => {
+    if (!user) return;
+    try {
+      setApplyingSegmentId(`${comp.id}:${selectedSeg.id}`);
+      const payload: Record<string, unknown> = {
+        userId: user.uid,
+        competitionId: comp.id,
+        competitionName: comp.name,
+        segmentId: selectedSeg.id,
+        segmentName: selectedSeg.name,
+        fee: selectedSeg.fee,
+        status: "pending_approval",
+        paymentStatus: "unpaid",
+        appliedAt: serverTimestamp(),
+      };
+
+      if (formResponses && Object.keys(formResponses).length > 0) {
+        payload.formResponses = formResponses;
+        if (customFieldLabels && Object.keys(customFieldLabels).length > 0) {
+          payload.customFieldLabels = customFieldLabels;
+        }
+        if (formResponses.fullName) payload.fullName = formResponses.fullName;
+        if (formResponses.contactNumber) payload.contactNumber = formResponses.contactNumber;
+        if (formResponses.institution) payload.institution = formResponses.institution;
+        if (formResponses.email) payload.email = formResponses.email;
+      }
+
+      await addDoc(collection(db, "competition_participants"), payload);
+      setApplyModal(null);
+      setApplyFormError("");
+      alert(`Application submitted for "${selectedSeg.name}"! Waiting for admin approval.`);
+    } catch (error) {
+      console.error("Error applying:", error);
+      alert("Failed to apply. Please try again.");
+    } finally {
+      setApplyingSegmentId(null);
+    }
+  };
+
+  const handleApply = async (comp: {
+    id: string;
+    name: string;
+    fee?: number;
+    maxParticipants?: number;
+    segments?: Segment[];
+    requiredFormFields?: string[];
+    customFormFields?: CustomCompetitionField[];
+  }) => {
     if (!user) return;
 
     const segments: Segment[] = Array.isArray(comp.segments) && comp.segments.length > 0
@@ -131,26 +206,59 @@ export default function CompetitionsPage() {
       return;
     }
 
-    try {
-      setApplyingSegmentId(`${comp.id}:${selectedSeg.id}`);
-      await addDoc(collection(db, "competition_participants"), {
-        userId: user.uid,
-        competitionId: comp.id,
-        competitionName: comp.name,
-        segmentId: selectedSeg.id,
-        segmentName: selectedSeg.name,
-        fee: selectedSeg.fee,
-        status: "pending_approval",
-        paymentStatus: "unpaid",
-        appliedAt: serverTimestamp(),
-      });
-      alert(`Application submitted for "${selectedSeg.name}"! Waiting for admin approval.`);
-    } catch (error) {
-      console.error("Error applying:", error);
-      alert("Failed to apply. Please try again.");
-    } finally {
-      setApplyingSegmentId(null);
+    const requiredFieldKeys = getCompetitionRequiredFields(comp);
+    const customFields = getCompetitionCustomFields(comp);
+
+    if (requiredFieldKeys.length === 0 && customFields.length === 0) {
+      await submitCompetitionApplication(comp, selectedSeg);
+      return;
     }
+
+    const initialValues = getInitialMemberFormValues(user, userData, requiredFieldKeys, customFields);
+    setApplyFormValues(initialValues);
+    setApplyFormError("");
+    setApplyModal({
+      comp,
+      segment: selectedSeg,
+      requiredFieldKeys,
+      customFields,
+    });
+  };
+
+  const handleConfirmApply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!applyModal) return;
+
+    const missingLabels: string[] = [];
+    const cleanedResponses: Record<string, string> = {};
+
+    for (const key of applyModal.requiredFieldKeys) {
+      const val = (applyFormValues[key] || "").trim();
+      if (!val) {
+        missingLabels.push(getFieldLabel(key));
+      } else {
+        cleanedResponses[key] = val;
+      }
+    }
+
+    const customFieldLabels: Record<string, string> = {};
+    for (const cf of applyModal.customFields) {
+      customFieldLabels[cf.id] = cf.label;
+      const val = (applyFormValues[cf.id] || "").trim();
+      if (cf.required && !val) {
+        missingLabels.push(cf.label);
+      } else if (val) {
+        cleanedResponses[cf.id] = val;
+      }
+    }
+
+    if (missingLabels.length > 0) {
+      setApplyFormError(`Please fill in all required fields: ${missingLabels.join(", ")}`);
+      return;
+    }
+
+    setApplyFormError("");
+    await submitCompetitionApplication(applyModal.comp, applyModal.segment, cleanedResponses, customFieldLabels);
   };
 
   const handleSubmitPayment = async (e: React.FormEvent, applicationId: string) => {
@@ -324,6 +432,7 @@ export default function CompetitionsPage() {
               application.competitionId === comp.id && getApplicationSegmentId(application) === chosenSegment?.id && application.status !== "rejected"
             ).length;
             const segmentFull = Boolean(chosenSegment && segmentApplicationCount >= (Number(chosenSegment.maxParticipants) || 30));
+            const compRequiredFieldsCount = getCompetitionRequiredFields(comp).length + getCompetitionCustomFields(comp).length;
 
             return (
               <div key={comp.id} className={styles.compCard}>
@@ -390,10 +499,18 @@ export default function CompetitionsPage() {
                 <div className={styles.actionArea}>
                   {!myApp ? (
                     comp.status === "Upcoming" || comp.status === "Ongoing" ? (
-                      <button onClick={() => handleApply(comp)} className={styles.applyBtn} disabled={segmentFull || applyingSegmentId === `${comp.id}:${chosenSegment?.id}`}>
-                        <Trophy size={16} />
-                        {applyingSegmentId === `${comp.id}:${chosenSegment?.id}` ? "Submitting…" : segmentFull ? `${chosenSegment?.name} is full` : `Apply for ${chosenSegment?.name || "Competition"} (${chosenSegment?.fee || 0} BDT)`}
-                      </button>
+                      <div>
+                        {compRequiredFieldsCount > 0 && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', color: '#6f665e', marginBottom: '0.6rem' }}>
+                            <ClipboardList size={14} color="#9c6f18" />
+                            <span>Application form requires {compRequiredFieldsCount} detail{compRequiredFieldsCount === 1 ? "" : "s"}</span>
+                          </div>
+                        )}
+                        <button onClick={() => handleApply(comp)} className={styles.applyBtn} disabled={segmentFull || applyingSegmentId === `${comp.id}:${chosenSegment?.id}`}>
+                          <Trophy size={16} />
+                          {applyingSegmentId === `${comp.id}:${chosenSegment?.id}` ? "Submitting…" : segmentFull ? `${chosenSegment?.name} is full` : `Apply for ${chosenSegment?.name || "Competition"} (${chosenSegment?.fee || 0} BDT)`}
+                        </button>
+                      </div>
                     ) : (
                       <div style={{ color: 'var(--text-secondary)', fontStyle: 'italic', textAlign: 'center' }}>
                         Competition is {comp.status?.toLowerCase()}
@@ -419,6 +536,33 @@ export default function CompetitionsPage() {
                           {myApp.status === 'pending_approval' ? 'Waiting for Selection' : myApp.status}
                         </span>
                       </div>
+
+                      {myApp.formResponses && Object.keys(myApp.formResponses).length > 0 && (
+                        <div style={{ marginBottom: '0.75rem' }}>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedMyAppId(expandedMyAppId === myApp.id ? null : myApp.id)}
+                            className={styles.submittedInfoToggle}
+                          >
+                            {expandedMyAppId === myApp.id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                            {expandedMyAppId === myApp.id ? "Hide submitted details" : "View submitted details"}
+                          </button>
+                          {expandedMyAppId === myApp.id && (
+                            <div className={styles.submittedInfoBox}>
+                              {Object.entries(myApp.formResponses as Record<string, string>).map(([k, v]) =>
+                                v ? (
+                                  <div key={k} className={styles.submittedInfoRow}>
+                                    <span className={styles.submittedInfoLabel}>
+                                      {getFieldLabel(k, myApp.customFieldLabels, comp.customFormFields)}:
+                                    </span>{" "}
+                                    <span>{v}</span>
+                                  </div>
+                                ) : null
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {/* Payment Status (if approved) */}
                       {myApp.status === 'approved' && (
@@ -800,6 +944,188 @@ export default function CompetitionsPage() {
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* DYNAMIC COMPETITION APPLICATION MODAL */}
+      {applyModal && (
+        <div
+          className={styles.modalOverlay}
+          onClick={() => !applyingSegmentId && setApplyModal(null)}
+        >
+          <div
+            className={styles.modalCard}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="apply-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={styles.modalHeader}>
+              <div>
+                <h2 id="apply-modal-title" style={{ margin: 0, fontSize: "1.2rem", color: "#27211d" }}>
+                  Apply for {applyModal.comp.name}
+                </h2>
+                <div style={{ marginTop: "0.35rem", display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                  <span className={styles.badge} style={{ background: "rgba(112, 38, 58, 0.12)", color: "#70263a" }}>
+                    {applyModal.segment.name}
+                  </span>
+                  <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "#9c6f18" }}>
+                    Fee: {applyModal.segment.fee || 0} BDT
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className={styles.modalCloseBtn}
+                onClick={() => setApplyModal(null)}
+                disabled={Boolean(applyingSegmentId)}
+                aria-label="Close application form"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p style={{ fontSize: "0.83rem", color: "#6f665e", margin: "0 0 1rem 0", lineHeight: 1.45 }}>
+              Please fill in the required participant information for this competition. Profile details have been prefilled where available.
+            </p>
+
+            {applyFormError && (
+              <div className={styles.modalError}>{applyFormError}</div>
+            )}
+
+            <form onSubmit={handleConfirmApply}>
+              <div className={styles.modalFieldsGrid}>
+                {applyModal.requiredFieldKeys.map((fieldKey) => {
+                  const fieldDef = COMPETITION_FORM_FIELDS.find((f) => f.key === fieldKey);
+                  if (!fieldDef) return null;
+                  const val = applyFormValues[fieldKey] ?? "";
+                  const isWide = fieldDef.type === "textarea";
+
+                  return (
+                    <div
+                      key={fieldKey}
+                      className={`${styles.modalField} ${isWide ? styles.modalFieldFull : ""}`}
+                    >
+                      <label className={styles.modalLabel}>
+                        {fieldDef.label} <span style={{ color: "#dc2626" }}>*</span>
+                      </label>
+                      {fieldDef.type === "select" ? (
+                        <select
+                          required
+                          value={val}
+                          onChange={(e) =>
+                            setApplyFormValues((prev) => ({ ...prev, [fieldKey]: e.target.value }))
+                          }
+                          className={styles.input}
+                        >
+                          <option value="">Select {fieldDef.label}...</option>
+                          {(fieldDef.options || []).map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      ) : fieldDef.type === "textarea" ? (
+                        <textarea
+                          required
+                          rows={3}
+                          placeholder={fieldDef.placeholder}
+                          value={val}
+                          onChange={(e) =>
+                            setApplyFormValues((prev) => ({ ...prev, [fieldKey]: e.target.value }))
+                          }
+                          className={styles.input}
+                        />
+                      ) : (
+                        <input
+                          type={fieldDef.type}
+                          required
+                          placeholder={fieldDef.placeholder}
+                          value={val}
+                          onChange={(e) =>
+                            setApplyFormValues((prev) => ({ ...prev, [fieldKey]: e.target.value }))
+                          }
+                          className={styles.input}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+
+                {applyModal.customFields.map((cf) => {
+                  const val = applyFormValues[cf.id] ?? "";
+                  const isWide = cf.type === "textarea";
+                  return (
+                    <div
+                      key={cf.id}
+                      className={`${styles.modalField} ${isWide ? styles.modalFieldFull : ""}`}
+                    >
+                      <label className={styles.modalLabel}>
+                        {cf.label} {cf.required && <span style={{ color: "#dc2626" }}>*</span>}
+                      </label>
+                      {cf.type === "select" ? (
+                        <select
+                          required={cf.required}
+                          value={val}
+                          onChange={(e) =>
+                            setApplyFormValues((prev) => ({ ...prev, [cf.id]: e.target.value }))
+                          }
+                          className={styles.input}
+                        >
+                          <option value="">Select {cf.label}...</option>
+                          {(cf.options || []).map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      ) : cf.type === "textarea" ? (
+                        <textarea
+                          required={cf.required}
+                          rows={3}
+                          placeholder={cf.placeholder || `Enter ${cf.label}`}
+                          value={val}
+                          onChange={(e) =>
+                            setApplyFormValues((prev) => ({ ...prev, [cf.id]: e.target.value }))
+                          }
+                          className={styles.input}
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          required={cf.required}
+                          placeholder={cf.placeholder || `Enter ${cf.label}`}
+                          value={val}
+                          onChange={(e) =>
+                            setApplyFormValues((prev) => ({ ...prev, [cf.id]: e.target.value }))
+                          }
+                          className={styles.input}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className={styles.modalFooter}>
+                <button
+                  type="button"
+                  onClick={() => setApplyModal(null)}
+                  disabled={Boolean(applyingSegmentId)}
+                  className={styles.cancelBtn}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={Boolean(applyingSegmentId)}
+                  className={styles.submitBtn}
+                >
+                  {applyingSegmentId ? "Submitting..." : "Submit Application"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

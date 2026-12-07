@@ -13,7 +13,7 @@ import {
   getDocs, 
   where 
 } from "firebase/firestore";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import styles from "./admin-competitions.module.css";
 import { useAuth } from "@/context/AuthContext";
 import { 
@@ -31,8 +31,23 @@ import {
   Eye, 
   Check, 
   ExternalLink,
-  Pencil
+  Pencil,
+  Copy,
+  Download,
+  ChevronDown,
+  ChevronUp,
+  ClipboardList
 } from "lucide-react";
+import {
+  COMPETITION_FORM_FIELDS,
+  BASIC_FORM_FIELD_KEYS,
+  FULL_MEMBER_FORM_FIELD_KEYS,
+  SCIENCE_FEST_FORM_FIELD_KEYS,
+  CustomCompetitionField,
+  getCompetitionRequiredFields,
+  getCompetitionCustomFields,
+  getFieldLabel,
+} from "@/lib/competitionFormFields";
 
 interface Segment {
   id: string;
@@ -55,6 +70,16 @@ export default function AdminCompetitionsPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingCompId, setEditingCompId] = useState<string | null>(null);
+  const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
+  const [expandedPublicId, setExpandedPublicId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Inline custom form field builder state
+  const [customLabel, setCustomLabel] = useState("");
+  const [customType, setCustomType] = useState<"text" | "textarea" | "select">("text");
+  const [customOptionsText, setCustomOptionsText] = useState("");
+  const [customRequired, setCustomRequired] = useState(true);
+
   const [newComp, setNewComp] = useState({
     name: "",
     date: "",
@@ -65,7 +90,9 @@ export default function AdminCompetitionsPage() {
       { id: "seg_1", name: "Sumo Bot", fee: 500, maxParticipants: 20, description: "Weight <= 3kg, autonomous/RC standard sumo ring" },
       { id: "seg_2", name: "Soccer Bot", fee: 600, maxParticipants: 16, description: "Standard RC / Autonomous soccer robot tournament" },
       { id: "seg_3", name: "Robo Junior", fee: 350, maxParticipants: 25, description: "Junior innovators, beginner line-follower & challenge arena" }
-    ] as Segment[]
+    ] as Segment[],
+    requiredFormFields: [...BASIC_FORM_FIELD_KEYS] as string[],
+    customFormFields: [] as CustomCompetitionField[],
   });
 
   useEffect(() => {
@@ -145,6 +172,70 @@ export default function AdminCompetitionsPage() {
     });
   };
 
+  // Toggle a standard registration form field checkbox
+  const handleToggleFormField = (fieldKey: string) => {
+    setNewComp((prev) => {
+      const exists = prev.requiredFormFields.includes(fieldKey);
+      return {
+        ...prev,
+        requiredFormFields: exists
+          ? prev.requiredFormFields.filter((k) => k !== fieldKey)
+          : [...prev.requiredFormFields, fieldKey],
+      };
+    });
+  };
+
+  // Add a custom extra registration field
+  const handleAddCustomField = () => {
+    const trimmed = customLabel.trim();
+    if (!trimmed) {
+      alert("Please enter a label for the custom field.");
+      return;
+    }
+    const parsedOptions =
+      customType === "select"
+        ? customOptionsText
+            .split(",")
+            .map((o) => o.trim())
+            .filter(Boolean)
+        : [];
+    if (customType === "select" && parsedOptions.length === 0) {
+      alert("Please provide comma-separated options for the dropdown field.");
+      return;
+    }
+    const newField: CustomCompetitionField = {
+      id: `custom_${Date.now()}`,
+      label: trimmed,
+      type: customType,
+      options: parsedOptions,
+      required: customRequired,
+    };
+    setNewComp((prev) => ({
+      ...prev,
+      customFormFields: [...prev.customFormFields, newField],
+    }));
+    setCustomLabel("");
+    setCustomType("text");
+    setCustomOptionsText("");
+    setCustomRequired(true);
+  };
+
+  const handleRemoveCustomField = (fieldId: string) => {
+    setNewComp((prev) => ({
+      ...prev,
+      customFormFields: prev.customFormFields.filter((f) => f.id !== fieldId),
+    }));
+  };
+
+  const handleToggleCustomFieldRequired = (fieldId: string) => {
+    setNewComp((prev) => ({
+      ...prev,
+      customFormFields: prev.customFormFields.map((f) =>
+        f.id === fieldId ? { ...f, required: !f.required } : f
+      ),
+    }));
+  };
+
   // Create new competition
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -167,6 +258,17 @@ export default function AdminCompetitionsPage() {
       const totalCapacity = newComp.segments.reduce((sum, s) => sum + (Number(s.maxParticipants) || 0), 0);
       const minFee = Math.min(...newComp.segments.map(s => Number(s.fee) || 0));
 
+      const sanitizedCustomFields = newComp.customFormFields
+        .filter((f) => f.label.trim())
+        .map((f) => ({
+          ...f,
+          label: f.label.trim(),
+          options:
+            f.type === "select"
+              ? (f.options || []).map((o) => o.trim()).filter(Boolean)
+              : [],
+        }));
+
       const competitionData = {
         name: newComp.name.trim(),
         date: newComp.date,
@@ -180,6 +282,8 @@ export default function AdminCompetitionsPage() {
           maxParticipants: Number(s.maxParticipants) || 0,
           description: s.description?.trim() || ""
         })),
+        requiredFormFields: newComp.requiredFormFields,
+        customFormFields: sanitizedCustomFields,
         // Legacy fallbacks for older queries:
         fee: minFee,
         maxParticipants: totalCapacity,
@@ -201,8 +305,14 @@ export default function AdminCompetitionsPage() {
           { id: "seg_1", name: "Sumo Bot", fee: 500, maxParticipants: 20, description: "Weight <= 3kg, autonomous/RC standard sumo ring" },
           { id: "seg_2", name: "Soccer Bot", fee: 600, maxParticipants: 16, description: "Standard RC / Autonomous soccer robot tournament" },
           { id: "seg_3", name: "Robo Junior", fee: 350, maxParticipants: 25, description: "Junior innovators, beginner line-follower & challenge arena" }
-        ]
+        ],
+        requiredFormFields: [...BASIC_FORM_FIELD_KEYS],
+        customFormFields: [],
       });
+      setCustomLabel("");
+      setCustomType("text");
+      setCustomOptionsText("");
+      setCustomRequired(true);
       setIsCreateOpen(false);
     } catch (error) {
       console.error("Error creating competition:", error);
@@ -223,6 +333,8 @@ export default function AdminCompetitionsPage() {
       description: comp.description || "",
       visibility: comp.visibility === "members_only" ? "members_only" : "public_and_members",
       segments,
+      requiredFormFields: getCompetitionRequiredFields(comp),
+      customFormFields: getCompetitionCustomFields(comp),
     });
     setEditingCompId(comp.id);
     setIsCreateOpen(true);
@@ -303,6 +415,122 @@ export default function AdminCompetitionsPage() {
       console.error("Error deleting competition:", error);
       alert("Failed to remove competition. Check permissions.");
     }
+  };
+
+  // Helper to copy submitted form details to clipboard
+  const handleCopyDetails = async (
+    recordId: string,
+    responses: Record<string, string>,
+    customLabels?: Record<string, string>,
+    compCustomFields?: CustomCompetitionField[],
+    headerLine?: string
+  ) => {
+    const lines: string[] = [];
+    if (headerLine) lines.push(headerLine);
+    for (const [key, val] of Object.entries(responses)) {
+      if (val === undefined || val === null || String(val).trim() === "") continue;
+      const label = getFieldLabel(key, customLabels, compCustomFields);
+      lines.push(`${label}: ${String(val)}`);
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setCopiedId(recordId);
+      window.setTimeout(() => {
+        setCopiedId((curr) => (curr === recordId ? null : curr));
+      }, 2000);
+    } catch (err) {
+      console.error("Copy failed:", err);
+      alert("Could not copy to clipboard.");
+    }
+  };
+
+  // Helper to export club member applications for a competition to CSV
+  const handleExportMembersCsv = (
+    comp: { name?: string; requiredFormFields?: string[]; customFormFields?: CustomCompetitionField[] },
+    membersForComp: Array<{
+      userEmail?: string;
+      segmentName?: string;
+      fee?: number;
+      status?: string;
+      paymentStatus?: string;
+      method?: string;
+      txnId?: string;
+      customFieldLabels?: Record<string, string>;
+      formResponses?: Record<string, string>;
+    }>
+  ) => {
+    const configuredKeys = getCompetitionRequiredFields(comp);
+    const compCustomFields = getCompetitionCustomFields(comp);
+    const extraKeysSet = new Set<string>();
+    const customLabelMap: Record<string, string> = {};
+    compCustomFields.forEach((cf) => {
+      customLabelMap[cf.id] = cf.label;
+    });
+    membersForComp.forEach((part) => {
+      if (part.customFieldLabels && typeof part.customFieldLabels === "object") {
+        Object.assign(customLabelMap, part.customFieldLabels);
+      }
+      if (part.formResponses && typeof part.formResponses === "object") {
+        Object.keys(part.formResponses).forEach((k) => {
+          if (!configuredKeys.includes(k) && !compCustomFields.some((c) => c.id === k)) {
+            extraKeysSet.add(k);
+          }
+        });
+      }
+    });
+
+    const dynamicKeys = [
+      ...configuredKeys,
+      ...compCustomFields.map((c) => c.id),
+      ...Array.from(extraKeysSet),
+    ];
+
+    const headers = [
+      "Account Email",
+      "Category",
+      "Fee (BDT)",
+      "Application Status",
+      "Payment Status",
+      "Payment Method",
+      "TrxID",
+      ...dynamicKeys.map((k) => getFieldLabel(k, customLabelMap, compCustomFields)),
+    ];
+
+    const escapeCsv = (val: unknown) => {
+      const s = val === undefined || val === null ? "" : String(val).replace(/\r?\n/g, " ");
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+
+    const rows = membersForComp.map((part) => {
+      const responses = (part.formResponses || {}) as Record<string, string>;
+      return [
+        part.userEmail || "",
+        part.segmentName || "General",
+        part.fee ?? "",
+        part.status || "",
+        part.paymentStatus || "",
+        part.method || "",
+        part.txnId || "",
+        ...dynamicKeys.map((k) => responses[k] || ""),
+      ]
+        .map(escapeCsv)
+        .join(",");
+    });
+
+    const csvContent = "\uFEFF" + [headers.map(escapeCsv).join(","), ...rows].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const slug = (comp.name || "competition")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${slug || "competition"}-members.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   // Helper to format WhatsApp link
@@ -542,6 +770,179 @@ export default function AdminCompetitionsPage() {
             </div>
           </div>
 
+          {/* CUSTOMIZABLE REGISTRATION FORM FIELDS BUILDER */}
+          <div className={styles.formFieldsBuilder}>
+            <div className={styles.segmentsHeader}>
+              <div>
+                <h3 style={{ fontSize: '1.05rem', color: 'var(--accent-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <ClipboardList size={18} />
+                  Participant Registration Form Fields (Customizable)
+                </h3>
+                <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', marginTop: '0.2rem' }}>
+                  Check the exact information members must submit when they click Apply for this competition. Unchecked fields will not be shown.
+                </p>
+              </div>
+              <div className={styles.presetRow}>
+                <button
+                  type="button"
+                  onClick={() => setNewComp((prev) => ({ ...prev, requiredFormFields: [...BASIC_FORM_FIELD_KEYS] }))}
+                  className={styles.presetBtn}
+                >
+                  Basic (Name, Mobile, School)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewComp((prev) => ({ ...prev, requiredFormFields: [...FULL_MEMBER_FORM_FIELD_KEYS] }))}
+                  className={styles.presetBtn}
+                >
+                  Full Member Info (10 fields)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewComp((prev) => ({ ...prev, requiredFormFields: [...SCIENCE_FEST_FORM_FIELD_KEYS] }))}
+                  className={styles.presetBtn}
+                >
+                  All Standard Fields (13)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewComp((prev) => ({ ...prev, requiredFormFields: [] }))}
+                  className={styles.presetBtn}
+                >
+                  Clear All
+                </button>
+              </div>
+            </div>
+
+            <div className={styles.fieldCheckGrid}>
+              {COMPETITION_FORM_FIELDS.map((field) => {
+                const isChecked = newComp.requiredFormFields.includes(field.key);
+                const typeHint =
+                  field.type === "select" && field.options
+                    ? `Dropdown: ${field.options.join(" / ")}`
+                    : field.type === "tel"
+                    ? "Phone number"
+                    : field.type === "email"
+                    ? "Email"
+                    : field.type === "textarea"
+                    ? "Long text"
+                    : "Short text";
+
+                return (
+                  <label
+                    key={field.key}
+                    className={`${styles.fieldCheckCard} ${isChecked ? styles.fieldCheckCardActive : ""}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={() => handleToggleFormField(field.key)}
+                      className={styles.fieldCheckbox}
+                    />
+                    <div>
+                      <div className={styles.fieldCheckLabel}>{field.label}</div>
+                      <div className={styles.fieldCheckMeta}>{typeHint}</div>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            {/* Custom Extra Fields */}
+            <div className={styles.customFieldsBox}>
+              <div style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '0.35rem' }}>
+                Custom Extra Questions (Optional)
+              </div>
+              <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
+                Need anything specific for this event (e.g. Birth Certificate No., Robot Weight, Prototype Link)? Add custom fields below.
+              </p>
+
+              {newComp.customFormFields.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginBottom: '0.85rem' }}>
+                  {newComp.customFormFields.map((cf) => (
+                    <div key={cf.id} className={styles.customFieldRow}>
+                      <div style={{ flex: 1 }}>
+                        <strong style={{ fontSize: '0.88rem', color: 'var(--text-primary)' }}>{cf.label}</strong>
+                        <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                          Type: {cf.type === "select" ? `Dropdown (${(cf.options || []).join(", ")})` : cf.type === "textarea" ? "Long Text" : "Short Text"}
+                        </div>
+                      </div>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={cf.required}
+                          onChange={() => handleToggleCustomFieldRequired(cf.id)}
+                        />
+                        Required
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCustomField(cf.id)}
+                        className={styles.removeSegmentBtn}
+                        style={{ padding: '0.4rem 0.6rem' }}
+                        title="Remove custom field"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className={styles.customFieldAddRow}>
+                <input
+                  type="text"
+                  placeholder="Custom field label (e.g. Robot Weight / Student ID No.)"
+                  value={customLabel}
+                  onChange={(e) => setCustomLabel(e.target.value)}
+                  className={styles.input}
+                />
+                <select
+                  value={customType}
+                  onChange={(e) => setCustomType(e.target.value as "text" | "textarea" | "select")}
+                  className={styles.select}
+                >
+                  <option value="text">Short Text</option>
+                  <option value="textarea">Long Text / Paragraph</option>
+                  <option value="select">Dropdown</option>
+                </select>
+                {customType === "select" && (
+                  <input
+                    type="text"
+                    placeholder="Options (comma-separated, e.g. Group A, Group B)"
+                    value={customOptionsText}
+                    onChange={(e) => setCustomOptionsText(e.target.value)}
+                    className={styles.input}
+                  />
+                )}
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.82rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                  <input
+                    type="checkbox"
+                    checked={customRequired}
+                    onChange={(e) => setCustomRequired(e.target.checked)}
+                  />
+                  Required
+                </label>
+                <button
+                  type="button"
+                  onClick={handleAddCustomField}
+                  className={styles.addSegmentBtn}
+                  style={{ whiteSpace: 'nowrap', padding: '0.6rem 0.95rem' }}
+                >
+                  <Plus size={15} />
+                  Add Field
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.9rem', fontSize: '0.83rem', color: 'var(--text-secondary)' }}>
+              <span>
+                Selected fields: <strong style={{ color: 'var(--accent-primary)' }}>{newComp.requiredFormFields.length} standard</strong> + <strong style={{ color: 'var(--text-primary)' }}>{newComp.customFormFields.length} custom</strong>
+                {newComp.requiredFormFields.length === 0 && newComp.customFormFields.length === 0 && " — No fields selected (members can apply with 1 click)."}
+              </span>
+            </div>
+          </div>
+
           <div style={{ marginTop: '1.5rem', display: 'flex', justifyContent: 'flex-end' }}>
             <button type="submit" disabled={isCreating} className={styles.submitBtn}>
               <Trophy size={18} />
@@ -569,6 +970,9 @@ export default function AdminCompetitionsPage() {
             const publicForComp = publicRegistrations.filter(r => r.competitionId === comp.id);
             const activeTab = activeTabs[comp.id] || "public";
             const pendingPublicCount = publicForComp.filter(r => r.status === "pending").length;
+            const compRequiredKeys = getCompetitionRequiredFields(comp);
+            const compCustomFields = getCompetitionCustomFields(comp);
+            const totalFormFieldsCount = compRequiredKeys.length + compCustomFields.length;
 
             return (
               <div key={comp.id} className={styles.compCard}>
@@ -605,6 +1009,10 @@ export default function AdminCompetitionsPage() {
                       <span className={styles.compMetaItem}>
                         <Users size={14} /> 
                         {membersForComp.filter(m => m.status === 'approved').length + publicForComp.filter(p => p.status === 'accepted').length} confirmed participants
+                      </span>
+                      <span className={styles.compMetaItem}>
+                        <ClipboardList size={14} />
+                        {totalFormFieldsCount === 0 ? "Form: 1-click apply" : `Form: ${totalFormFieldsCount} field${totalFormFieldsCount === 1 ? "" : "s"}`}
                       </span>
                     </div>
 
@@ -758,6 +1166,29 @@ export default function AdminCompetitionsPage() {
                                       <div className={styles.experienceBox}>
                                         {reg.experience || "No prior experience noted."}
                                       </div>
+                                      {reg.formResponses && Object.keys(reg.formResponses).length > 0 && (
+                                        <div style={{ marginTop: '0.4rem' }}>
+                                          <button
+                                            type="button"
+                                            onClick={() => setExpandedPublicId(expandedPublicId === reg.id ? null : reg.id)}
+                                            className={styles.viewInfoBtn}
+                                          >
+                                            {expandedPublicId === reg.id ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                            {expandedPublicId === reg.id ? "Hide form info" : `More info (${Object.keys(reg.formResponses).length})`}
+                                          </button>
+                                          {expandedPublicId === reg.id && (
+                                            <div className={styles.inlineFormSummary}>
+                                              {Object.entries(reg.formResponses as Record<string, string>).map(([k, v]) => (
+                                                v ? (
+                                                  <div key={k} style={{ fontSize: '0.76rem', marginBottom: '0.2rem' }}>
+                                                    <strong>{getFieldLabel(k, reg.customFieldLabels, compCustomFields)}:</strong> {v}
+                                                  </div>
+                                                ) : null
+                                              ))}
+                                            </div>
+                                          )}
+                                        </div>
+                                      )}
                                     </td>
                                     <td>
                                       <span className={`${styles.badge} ${
@@ -826,6 +1257,29 @@ export default function AdminCompetitionsPage() {
                                 <div style={{ fontSize: '0.8rem', background: 'rgba(0,0,0,0.2)', padding: '0.5rem', borderRadius: '4px' }}>
                                   <strong>Experience:</strong> {reg.experience || "None provided"}
                                 </div>
+                                {reg.formResponses && Object.keys(reg.formResponses).length > 0 && (
+                                  <div>
+                                    <button
+                                      type="button"
+                                      onClick={() => setExpandedPublicId(expandedPublicId === reg.id ? null : reg.id)}
+                                      className={styles.viewInfoBtn}
+                                    >
+                                      {expandedPublicId === reg.id ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                      {expandedPublicId === reg.id ? "Hide form info" : `More info (${Object.keys(reg.formResponses).length})`}
+                                    </button>
+                                    {expandedPublicId === reg.id && (
+                                      <div className={styles.inlineFormSummary}>
+                                        {Object.entries(reg.formResponses as Record<string, string>).map(([k, v]) => (
+                                          v ? (
+                                            <div key={k} style={{ fontSize: '0.78rem', marginBottom: '0.2rem' }}>
+                                              <strong>{getFieldLabel(k, reg.customFieldLabels, compCustomFields)}:</strong> {v}
+                                            </div>
+                                          ) : null
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
 
                                 <div className={styles.mobileActions}>
                                   <a 
@@ -868,104 +1322,260 @@ export default function AdminCompetitionsPage() {
                         </p>
                       ) : (
                         <>
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '0.75rem' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleExportMembersCsv(comp, membersForComp)}
+                              className={styles.exportBtn}
+                            >
+                              <Download size={14} />
+                              Export Members CSV ({membersForComp.length})
+                            </button>
+                          </div>
+
                           <div className={styles.desktopTable}>
                             <table className={styles.table}>
                               <thead>
                                 <tr>
-                                  <th>Member Email</th>
+                                  <th>Member</th>
                                   <th>Selected Category</th>
+                                  <th>Submitted Details</th>
                                   <th>Application Status</th>
                                   <th>Payment Status</th>
                                   <th>Actions</th>
                                 </tr>
                               </thead>
                               <tbody>
-                                {membersForComp.map(part => (
-                                  <tr key={part.id}>
-                                    <td>{part.userEmail}</td>
-                                    <td>
-                                      <strong style={{ color: 'var(--accent-primary)' }}>
-                                        {part.segmentName || "General"}
-                                      </strong>
-                                      {part.fee !== undefined && (
-                                        <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                                          Fee: {part.fee} BDT
-                                        </div>
+                                {membersForComp.map(part => {
+                                  const responses = (part.formResponses || {}) as Record<string, string>;
+                                  const responseEntries = Object.entries(responses).filter(
+                                    ([, val]) => val !== undefined && val !== null && String(val).trim() !== ""
+                                  );
+                                  const isExpanded = expandedMemberId === part.id;
+                                  const displayName = responses.fullName || part.fullName || part.userEmail;
+                                  const displayPhone = responses.contactNumber || part.contactNumber;
+                                  const previewFields = [
+                                    responses.institution && `School: ${responses.institution}`,
+                                    responses.studentClass && `Class: ${responses.studentClass}`,
+                                    responses.guardianName && `Guardian: ${responses.guardianName}`,
+                                  ].filter(Boolean);
+
+                                  return (
+                                    <Fragment key={part.id}>
+                                      <tr>
+                                        <td>
+                                          <div>
+                                            <strong style={{ color: 'var(--text-primary)' }}>{displayName}</strong>
+                                            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{part.userEmail}</div>
+                                            {displayPhone && (
+                                              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{displayPhone}</div>
+                                            )}
+                                          </div>
+                                        </td>
+                                        <td>
+                                          <strong style={{ color: 'var(--accent-primary)' }}>
+                                            {part.segmentName || "General"}
+                                          </strong>
+                                          {part.fee !== undefined && (
+                                            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                                              Fee: {part.fee} BDT
+                                            </div>
+                                          )}
+                                        </td>
+                                        <td>
+                                          {responseEntries.length === 0 ? (
+                                            <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                                              Legacy 1-click signup
+                                            </span>
+                                          ) : (
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                                              {previewFields.length > 0 && (
+                                                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+                                                  {previewFields.join(" · ")}
+                                                </div>
+                                              )}
+                                              <button
+                                                type="button"
+                                                onClick={() => setExpandedMemberId(isExpanded ? null : part.id)}
+                                                className={styles.viewInfoBtn}
+                                              >
+                                                {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                                {isExpanded ? "Hide Info" : `View Info (${responseEntries.length})`}
+                                              </button>
+                                            </div>
+                                          )}
+                                        </td>
+                                        <td>
+                                          <span className={`${styles.badge} ${part.status === 'approved' ? styles.badgeSuccess : part.status === 'rejected' ? styles.badgeDanger : styles.badgeWarning}`}>
+                                            {part.status?.replace('_', ' ')}
+                                          </span>
+                                        </td>
+                                        <td>
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                                            <span className={`${styles.badge} ${part.paymentStatus === 'verified' ? styles.badgeSuccess : part.paymentStatus === 'pending_verification' ? styles.badgeWarning : styles.badgeDanger}`}>
+                                              {part.paymentStatus?.replace('_', ' ')}
+                                            </span>
+                                            {part.method && <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{part.method} {part.txnId ? `(${part.txnId})` : ''}</span>}
+                                          </div>
+                                        </td>
+                                        <td>
+                                          <div className={styles.actionGroup}>
+                                            {part.status === 'pending_approval' && (
+                                              <>
+                                                <button type="button" onClick={() => handleParticipantAction(part.id, 'approve', { status: 'approved' })} className={`${styles.actionBtn} ${styles.btnSuccess}`}>Approve</button>
+                                                <button type="button" onClick={() => handleParticipantAction(part.id, 'reject', { status: 'rejected' })} className={`${styles.actionBtn} ${styles.btnDanger}`}>Reject</button>
+                                              </>
+                                            )}
+                                            
+                                            {part.status === 'approved' && part.paymentStatus !== 'verified' && (
+                                              <button type="button" onClick={() => handleParticipantAction(part.id, 'verify payment', { paymentStatus: 'verified' })} className={`${styles.actionBtn} ${styles.btnPrimary}`}>
+                                                Verify Payment
+                                              </button>
+                                            )}
+                                          </div>
+                                        </td>
+                                      </tr>
+                                      {isExpanded && responseEntries.length > 0 && (
+                                        <tr className={styles.detailsRow}>
+                                          <td colSpan={6}>
+                                            <div className={styles.detailsBox}>
+                                              <div className={styles.detailsHeader}>
+                                                <strong>Submitted Application Details — {displayName} ({part.segmentName || "General"})</strong>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleCopyDetails(
+                                                      part.id,
+                                                      responses,
+                                                      part.customFieldLabels,
+                                                      compCustomFields,
+                                                      `${comp.name} — ${part.segmentName || "General"} (${part.userEmail})`
+                                                    )
+                                                  }
+                                                  className={styles.copyBtn}
+                                                >
+                                                  {copiedId === part.id ? <Check size={13} /> : <Copy size={13} />}
+                                                  {copiedId === part.id ? "Copied!" : "Copy Details"}
+                                                </button>
+                                              </div>
+                                              <div className={styles.detailsGrid}>
+                                                {responseEntries.map(([key, val]) => (
+                                                  <div key={key} className={styles.detailItem}>
+                                                    <div className={styles.detailLabel}>
+                                                      {getFieldLabel(key, part.customFieldLabels, compCustomFields)}
+                                                    </div>
+                                                    <div className={styles.detailValue}>{val}</div>
+                                                  </div>
+                                                ))}
+                                              </div>
+                                            </div>
+                                          </td>
+                                        </tr>
                                       )}
-                                    </td>
-                                    <td>
-                                      <span className={`${styles.badge} ${part.status === 'approved' ? styles.badgeSuccess : part.status === 'rejected' ? styles.badgeDanger : styles.badgeWarning}`}>
-                                        {part.status?.replace('_', ' ')}
-                                      </span>
-                                    </td>
-                                    <td>
-                                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                                        <span className={`${styles.badge} ${part.paymentStatus === 'verified' ? styles.badgeSuccess : part.paymentStatus === 'pending_verification' ? styles.badgeWarning : styles.badgeDanger}`}>
-                                          {part.paymentStatus?.replace('_', ' ')}
-                                        </span>
-                                        {part.method && <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{part.method} {part.txnId ? `(${part.txnId})` : ''}</span>}
-                                      </div>
-                                    </td>
-                                    <td>
-                                      <div className={styles.actionGroup}>
-                                        {part.status === 'pending_approval' && (
-                                          <>
-                                            <button onClick={() => handleParticipantAction(part.id, 'approve', { status: 'approved' })} className={`${styles.actionBtn} ${styles.btnSuccess}`}>Approve</button>
-                                            <button onClick={() => handleParticipantAction(part.id, 'reject', { status: 'rejected' })} className={`${styles.actionBtn} ${styles.btnDanger}`}>Reject</button>
-                                          </>
-                                        )}
-                                        
-                                        {part.status === 'approved' && part.paymentStatus !== 'verified' && (
-                                          <button onClick={() => handleParticipantAction(part.id, 'verify payment', { paymentStatus: 'verified' })} className={`${styles.actionBtn} ${styles.btnPrimary}`}>
-                                            Verify Payment
-                                          </button>
-                                        )}
-                                      </div>
-                                    </td>
-                                  </tr>
-                                ))}
+                                    </Fragment>
+                                  );
+                                })}
                               </tbody>
                             </table>
                           </div>
 
                           {/* Mobile View for Club Members */}
                           <div className={styles.mobileList}>
-                            {membersForComp.map(part => (
-                              <div key={part.id} className={styles.mobileCard}>
-                                <div className={styles.partEmail}>{part.userEmail}</div>
-                                <div style={{ fontSize: '0.85rem' }}>
-                                  Category: <strong style={{ color: 'var(--accent-primary)' }}>{part.segmentName || "General"}</strong>
-                                </div>
-                                <div className={styles.partBadges}>
-                                  <span className={`${styles.badge} ${part.status === 'approved' ? styles.badgeSuccess : part.status === 'rejected' ? styles.badgeDanger : styles.badgeWarning}`}>
-                                    {part.status?.replace('_', ' ')}
-                                  </span>
-                                  <span className={`${styles.badge} ${part.paymentStatus === 'verified' ? styles.badgeSuccess : part.paymentStatus === 'pending_verification' ? styles.badgeWarning : styles.badgeDanger}`}>
-                                    Pay: {part.paymentStatus?.replace('_', ' ')}
-                                  </span>
-                                </div>
-                                {part.method && (
-                                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                                    via {part.method} {part.txnId ? `(Txn: ${part.txnId})` : ''}
+                            {membersForComp.map(part => {
+                              const responses = (part.formResponses || {}) as Record<string, string>;
+                              const responseEntries = Object.entries(responses).filter(
+                                ([, val]) => val !== undefined && val !== null && String(val).trim() !== ""
+                              );
+                              const isExpanded = expandedMemberId === part.id;
+                              const displayName = responses.fullName || part.fullName || part.userEmail;
+
+                              return (
+                                <div key={part.id} className={styles.mobileCard}>
+                                  <div>
+                                    <strong style={{ color: 'var(--text-primary)', fontSize: '0.98rem' }}>{displayName}</strong>
+                                    <div className={styles.partEmail} style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{part.userEmail}</div>
                                   </div>
-                                )}
-                                {(part.status === 'pending_approval' || (part.status === 'approved' && part.paymentStatus !== 'verified')) && (
-                                  <div className={styles.mobileActions}>
-                                    {part.status === 'pending_approval' && (
-                                      <>
-                                        <button onClick={() => handleParticipantAction(part.id, 'approve', { status: 'approved' })} className={`${styles.actionBtn} ${styles.btnSuccess}`}>Approve</button>
-                                        <button onClick={() => handleParticipantAction(part.id, 'reject', { status: 'rejected' })} className={`${styles.actionBtn} ${styles.btnDanger}`}>Reject</button>
-                                      </>
-                                    )}
-                                    {part.status === 'approved' && part.paymentStatus !== 'verified' && (
-                                      <button onClick={() => handleParticipantAction(part.id, 'verify payment', { paymentStatus: 'verified' })} className={`${styles.actionBtn} ${styles.btnPrimary}`}>
-                                        Verify Payment
+                                  <div style={{ fontSize: '0.85rem' }}>
+                                    Category: <strong style={{ color: 'var(--accent-primary)' }}>{part.segmentName || "General"}</strong>
+                                  </div>
+                                  <div className={styles.partBadges}>
+                                    <span className={`${styles.badge} ${part.status === 'approved' ? styles.badgeSuccess : part.status === 'rejected' ? styles.badgeDanger : styles.badgeWarning}`}>
+                                      {part.status?.replace('_', ' ')}
+                                    </span>
+                                    <span className={`${styles.badge} ${part.paymentStatus === 'verified' ? styles.badgeSuccess : part.paymentStatus === 'pending_verification' ? styles.badgeWarning : styles.badgeDanger}`}>
+                                      Pay: {part.paymentStatus?.replace('_', ' ')}
+                                    </span>
+                                  </div>
+                                  {part.method && (
+                                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                                      via {part.method} {part.txnId ? `(Txn: ${part.txnId})` : ''}
+                                    </div>
+                                  )}
+
+                                  {responseEntries.length > 0 && (
+                                    <div>
+                                      <button
+                                        type="button"
+                                        onClick={() => setExpandedMemberId(isExpanded ? null : part.id)}
+                                        className={styles.viewInfoBtn}
+                                      >
+                                        {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                        {isExpanded ? "Hide Info" : `View Submitted Info (${responseEntries.length})`}
                                       </button>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            ))}
+                                      {isExpanded && (
+                                        <div className={styles.detailsBox} style={{ marginTop: '0.5rem' }}>
+                                          <div className={styles.detailsHeader}>
+                                            <strong>Submitted Info</strong>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleCopyDetails(
+                                                  part.id,
+                                                  responses,
+                                                  part.customFieldLabels,
+                                                  compCustomFields,
+                                                  `${comp.name} — ${part.segmentName || "General"} (${part.userEmail})`
+                                                )
+                                              }
+                                              className={styles.copyBtn}
+                                            >
+                                              {copiedId === part.id ? <Check size={13} /> : <Copy size={13} />}
+                                              {copiedId === part.id ? "Copied!" : "Copy"}
+                                            </button>
+                                          </div>
+                                          <div className={styles.detailsGrid}>
+                                            {responseEntries.map(([key, val]) => (
+                                              <div key={key} className={styles.detailItem}>
+                                                <div className={styles.detailLabel}>
+                                                  {getFieldLabel(key, part.customFieldLabels, compCustomFields)}
+                                                </div>
+                                                <div className={styles.detailValue}>{val}</div>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {(part.status === 'pending_approval' || (part.status === 'approved' && part.paymentStatus !== 'verified')) && (
+                                    <div className={styles.mobileActions}>
+                                      {part.status === 'pending_approval' && (
+                                        <>
+                                          <button type="button" onClick={() => handleParticipantAction(part.id, 'approve', { status: 'approved' })} className={`${styles.actionBtn} ${styles.btnSuccess}`}>Approve</button>
+                                          <button type="button" onClick={() => handleParticipantAction(part.id, 'reject', { status: 'rejected' })} className={`${styles.actionBtn} ${styles.btnDanger}`}>Reject</button>
+                                        </>
+                                      )}
+                                      {part.status === 'approved' && part.paymentStatus !== 'verified' && (
+                                        <button type="button" onClick={() => handleParticipantAction(part.id, 'verify payment', { paymentStatus: 'verified' })} className={`${styles.actionBtn} ${styles.btnPrimary}`}>
+                                          Verify Payment
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         </>
                       )}
