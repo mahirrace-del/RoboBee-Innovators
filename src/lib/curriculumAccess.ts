@@ -8,6 +8,7 @@ export const ALL_COURSE_TRACK_IDS: CourseTrackId[] = [
   "little_makers",
   "junior_explorers",
   "senior_builders",
+  "advanced_robotics",
 ];
 
 /**

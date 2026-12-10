@@ -50,8 +50,9 @@ export default function MemberOnlyCurriculumGatePage() {
         </h1>
         <p style={{ margin: "0 0 22px", fontSize: "0.95rem", color: "#52525b", lineHeight: 1.6 }}>
           RoboBee Innovators course pathways (<strong>Little Makers</strong>,{" "}
-          <strong>Junior Explorers</strong>, and <strong>Senior Builders</strong>) and interactive view-only
-          class slides are exclusively available inside the authenticated Member Portal.
+          <strong>Robotics Foundations</strong>, <strong>Intermediate Robotics</strong>, and{" "}
+          <strong>Advanced Robotics</strong>) and interactive view-only class slides are exclusively
+          available inside the authenticated Member Portal.
         </p>
 
         <div

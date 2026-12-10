@@ -34,6 +34,7 @@ import {
   getUserRoleBadge,
 } from "@/lib/permissions";
 import { CURRICULUM_COURSES, CourseTrackId } from "@/lib/curriculumData";
+import { ALL_COURSE_TRACK_IDS } from "@/lib/curriculumAccess";
 import { CLASS_LEVEL_OPTIONS, GENDER_OPTIONS } from "@/lib/memberOptions";
 import {
   buildMemberWelcomeMessage,
@@ -209,7 +210,7 @@ export default function MembersDashboard() {
               email: currentUser?.email || "mahir.race@gmail.com",
               role: "admin",
               roleTitle: "Team Leader & Founder",
-              allowedCourses: ["little_makers", "junior_explorers", "senior_builders"],
+              allowedCourses: ALL_COURSE_TRACK_IDS,
             });
           }
           setUsers(allUsers);
@@ -221,7 +222,7 @@ export default function MembersDashboard() {
               email: currentUser?.email || "mahir.race@gmail.com",
               role: "admin",
               roleTitle: "Team Leader & Founder",
-              allowedCourses: ["little_makers", "junior_explorers", "senior_builders"],
+              allowedCourses: ALL_COURSE_TRACK_IDS,
             },
           ]);
         }
@@ -678,7 +679,7 @@ export default function MembersDashboard() {
         roleTitle: createForm.role === "admin" ? "Administrator" : "",
         allowedCourses:
           createForm.role === "admin"
-            ? ["little_makers", "junior_explorers", "senior_builders"]
+            ? ALL_COURSE_TRACK_IDS
             : createForm.allowedCourses,
         createdByAdmin: true,
         joinedAt: nowIso,

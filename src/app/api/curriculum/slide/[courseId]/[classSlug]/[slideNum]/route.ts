@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { promises as fs } from "fs";
 import path from "path";
 
-const ALLOWED_COURSES = new Set(["junior_explorers", "little_makers", "senior_builders"]);
+const ALLOWED_COURSES = new Set([
+  "junior_explorers",
+  "little_makers",
+  "senior_builders",
+  "advanced_robotics",
+]);
 
 export async function GET(
   request: NextRequest,

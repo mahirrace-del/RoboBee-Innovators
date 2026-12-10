@@ -45,12 +45,12 @@
   line-height: 1.55;
 }
 
-/* 3-Step Progression Bar: Little Makers -> Junior Explorers -> Senior Builders */
+/* 4-Step Progression Bar: Little Makers -> Robotics Foundations -> Intermediate Robotics -> Advanced Robotics */
 .trackProgression {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 8px;
 }
 
 .trackStepArrow {
@@ -408,7 +408,7 @@
   justify-content: center;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1080px) {
   .trackProgression {
     grid-template-columns: 1fr;
     gap: 8px;

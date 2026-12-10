@@ -270,7 +270,7 @@ function MemberCurriculumPathwayInner() {
         </p>
       </section>
 
-      {/* 3-Step Progression Selector: Little Makers -> Junior Explorers -> Senior Builders */}
+      {/* 4-Step Progression Selector: Little Makers -> Robotics Foundations -> Intermediate Robotics -> Advanced Robotics */}
       <section aria-label="Course progression">
         <div className={styles.trackProgression}>
           {CURRICULUM_COURSES.map((course, idx) => {
