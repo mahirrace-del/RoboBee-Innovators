@@ -12,6 +12,8 @@ import {
 } from "@/lib/curriculumData";
 import {
   getMemberAllowedCourses,
+  hasMemberAllClassesAccess,
+  isClassUnlockedForMember,
   subscribeUnlockedClasses,
 } from "@/lib/curriculumAccess";
 import { subscribeCurriculumProgress } from "@/lib/curriculumQuestions";
@@ -194,6 +196,11 @@ function MemberCurriculumPathwayInner() {
 
   const unlockedSet = useMemo(() => new Set(unlockedClassIds), [unlockedClassIds]);
 
+  const hasAllClassesOverride = useMemo(
+    () => hasMemberAllClassesAccess(userData, role),
+    [userData, role]
+  );
+
   const allowedCourses = useMemo(
     () => getMemberAllowedCourses(userData, role),
     [userData, role]
@@ -221,7 +228,12 @@ function MemberCurriculumPathwayInner() {
     const found = getClassById(clsParam);
     if (found) {
       const courseAllowed = isAdmin || allowedCourses.includes(found.courseId);
-      const classUnlocked = isAdmin || unlockedSet.has(found.id);
+      const classUnlocked = isClassUnlockedForMember(
+        found.id,
+        unlockedSet,
+        userData,
+        role
+      );
       setSelectedCourseId(found.courseId);
       if (courseAllowed) {
         setSelectedMonthNumber(found.monthNumber);
@@ -231,7 +243,7 @@ function MemberCurriculumPathwayInner() {
         }
       }
     }
-  }, [searchParams, isAdmin, allowedCourses, unlockedSet]);
+  }, [searchParams, isAdmin, allowedCourses, unlockedSet, userData, role]);
 
   const currentCourse = useMemo(
     () => CURRICULUM_COURSES.find((c) => c.id === selectedCourseId) || CURRICULUM_COURSES[1],
@@ -252,7 +264,11 @@ function MemberCurriculumPathwayInner() {
 
   const openClassSlides = (cls: CurriculumClass, slideNum = 1) => {
     if (cls.status !== "live" || cls.slideCount === 0) return;
-    if (!isAdmin && (!allowedCourses.includes(cls.courseId) || !unlockedSet.has(cls.id))) {
+    if (
+      !isAdmin &&
+      (!allowedCourses.includes(cls.courseId) ||
+        !isClassUnlockedForMember(cls.id, unlockedSet, userData, role))
+    ) {
       return;
     }
     setInitialSlideNum(slideNum);
@@ -334,6 +350,8 @@ function MemberCurriculumPathwayInner() {
             <span className={styles.stageHint}>
               {isAdmin
                 ? "Admin view: click any class stop to preview slides"
+                : hasAllClassesOverride
+                ? "All classes unlocked for your account — click any class stop to open slides"
                 : "Click an unlocked class stop to open slides"}
             </span>
           </div>
@@ -365,12 +383,17 @@ function MemberCurriculumPathwayInner() {
             <div className={styles.roadmapFlow}>
               {currentCourse.months.map((month, idx) => {
                 const isLive = month.status === "live";
-                const unlockedInMonth = month.classes.filter(
+                const globalUnlockedInMonth = month.classes.filter(
                   (c) => c.status === "live" && unlockedSet.has(c.id)
+                ).length;
+                const memberUnlockedInMonth = month.classes.filter(
+                  (c) =>
+                    c.status === "live" &&
+                    isClassUnlockedForMember(c.id, unlockedSet, userData, role)
                 ).length;
                 const canEnterMonth = isAdmin
                   ? true
-                  : isCurrentCourseAllowed && isLive && unlockedInMonth > 0;
+                  : isCurrentCourseAllowed && isLive && memberUnlockedInMonth > 0;
                 const isLower = idx % 2 === 0;
                 const tone: PinTone = !isLive || !canEnterMonth
                   ? "muted"
@@ -411,7 +434,7 @@ function MemberCurriculumPathwayInner() {
                             <span className={styles.nodeSoon}>Locked</span>
                           ) : isAdmin && month.classes.length > 0 ? (
                             <span className={styles.nodeSoon}>
-                              {unlockedInMonth}/{month.classes.length} Open
+                              {globalUnlockedInMonth}/{month.classes.length} Open
                             </span>
                           ) : null}
                         </div>
@@ -456,7 +479,13 @@ function MemberCurriculumPathwayInner() {
             <div className={styles.roadmapFlow}>
               {selectedMonth.classes.map((cls, idx) => {
                 const isPublished = cls.status === "live" && cls.slideCount > 0;
-                const isUnlockedForMember = unlockedSet.has(cls.id);
+                const isGloballyUnlocked = unlockedSet.has(cls.id);
+                const isUnlockedForMember = isClassUnlockedForMember(
+                  cls.id,
+                  unlockedSet,
+                  userData,
+                  role
+                );
                 const canOpen = isPublished && (isAdmin || isUnlockedForMember);
                 const isLower = idx % 2 === 0;
                 const tone: PinTone = !canOpen ? "muted" : isLower ? "maroon" : "gold";
@@ -496,7 +525,7 @@ function MemberCurriculumPathwayInner() {
                             <span className={styles.nodeSoon}>Soon</span>
                           ) : !canOpen ? (
                             <span className={styles.nodeSoon}>Locked</span>
-                          ) : isAdmin && !isUnlockedForMember ? (
+                          ) : isAdmin && !isGloballyUnlocked ? (
                             <span className={styles.nodeSoon}>Locked for Students</span>
                           ) : null}
                         </div>

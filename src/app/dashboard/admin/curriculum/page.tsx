@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   BookOpen,
   CheckCircle2,
@@ -378,6 +379,34 @@ export default function AdminCurriculumHubPage() {
       {/* =================================================================== */}
       {activeTab === "catalog" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+              padding: "12px 16px",
+              borderRadius: 12,
+              background: "#faf8f4",
+              border: "1px solid #e5dccf",
+              fontSize: "0.86rem",
+              color: "#3f3f46",
+            }}
+          >
+            <span>
+              Class unlocks below apply <strong>globally</strong> to all members in the mutual
+              zone. To unlock all classes (or specific classes) for one individual member only,
+              go to <strong>Members &amp; RBAC → Access &amp; Roles</strong>.
+            </span>
+            <Link
+              href="/dashboard/members"
+              className={styles.projectSlideBtn}
+              style={{ textDecoration: "none", whiteSpace: "nowrap" }}
+            >
+              Manage Per-Member Access &rarr;
+            </Link>
+          </div>
           {CURRICULUM_COURSES.map((course) => (
             <section key={course.id} className={styles.courseSection}>
               <div className={styles.courseHead}>

@@ -93,3 +93,52 @@ export function getMemberAllowedCourses(
   }
   return [];
 }
+
+/**
+ * Returns true if the user has an override granting access to all live classes
+ * inside their allowed course tracks (admins always have this).
+ */
+export function hasMemberAllClassesAccess(
+  userData: any,
+  role: string | null
+): boolean {
+  return role === "admin" || userData?.unlockAllClasses === true;
+}
+
+/**
+ * Returns the deduplicated list of individual class IDs explicitly unlocked
+ * for this specific member (independent of global class unlocks).
+ */
+export function getMemberUnlockedClassIds(userData: any): string[] {
+  if (!Array.isArray(userData?.unlockedClassIds)) return [];
+  return Array.from(
+    new Set(
+      userData.unlockedClassIds.filter(
+        (x: unknown): x is string => typeof x === "string" && x.trim().length > 0
+      )
+    )
+  );
+}
+
+/**
+ * Returns true if a specific class is unlocked for this member via:
+ * - Admin role or per-member `unlockAllClasses: true` override, OR
+ * - Global mutual-zone unlock list (`classes/curriculum_access`), OR
+ * - Per-member `unlockedClassIds` list.
+ */
+export function isClassUnlockedForMember(
+  classId: string,
+  globalUnlockedIds: Set<string> | string[],
+  userData: any,
+  role: string | null
+): boolean {
+  if (hasMemberAllClassesAccess(userData, role)) return true;
+  if (
+    globalUnlockedIds instanceof Set
+      ? globalUnlockedIds.has(classId)
+      : globalUnlockedIds.includes(classId)
+  ) {
+    return true;
+  }
+  return getMemberUnlockedClassIds(userData).includes(classId);
+}

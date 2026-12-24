@@ -210,6 +210,16 @@ export default function MemberProfileAdminView() {
                       .join(', ')
                   : 'None assigned yet'}
               </div>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <strong style={{ color: 'var(--text-secondary)' }}>Class Unlock Mode:</strong>{' '}
+                {member.role === 'admin'
+                  ? 'All Classes (Admin)'
+                  : member.unlockAllClasses === true
+                  ? 'All Classes Unlocked (Individual Override)'
+                  : Array.isArray(member.unlockedClassIds) && member.unlockedClassIds.length > 0
+                  ? `Global Unlocks + ${member.unlockedClassIds.length} Individual Class(es)`
+                  : 'Follows Global Class Unlocks'}
+              </div>
               {member.skills && (
                 <div style={{ gridColumn: '1 / -1', marginTop: '0.25rem' }}>
                   <strong style={{ color: 'var(--text-secondary)' }}>Skills:</strong>

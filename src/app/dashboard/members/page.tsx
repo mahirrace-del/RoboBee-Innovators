@@ -103,6 +103,9 @@ export default function MembersDashboard() {
   const [selectedPreset, setSelectedPreset] = useState<string>("member");
   const [selectedPermissions, setSelectedPermissions] = useState<string[]>([]);
   const [selectedCourses, setSelectedCourses] = useState<CourseTrackId[]>([]);
+  const [selectedUnlockAllClasses, setSelectedUnlockAllClasses] = useState<boolean>(false);
+  const [selectedMemberClassIds, setSelectedMemberClassIds] = useState<string[]>([]);
+  const [showIndividualClassesPicker, setShowIndividualClassesPicker] = useState<boolean>(false);
   const [customRoleTitle, setCustomRoleTitle] = useState<string>("");
   const [selectedStatus, setSelectedStatus] = useState<string>("member");
   const [isSavingRole, setIsSavingRole] = useState(false);
@@ -119,6 +122,7 @@ export default function MembersDashboard() {
     institution: "",
     role: "member" as "member" | "admin",
     allowedCourses: ["junior_explorers"] as CourseTrackId[],
+    unlockAllClasses: false,
   });
   const [createBusy, setCreateBusy] = useState(false);
   const [createError, setCreateError] = useState("");
@@ -380,6 +384,13 @@ export default function MembersDashboard() {
     setSelectedStatus(member.role || "member");
     setSelectedPermissions(Array.isArray(member.permissions) ? member.permissions : []);
     setSelectedCourses(Array.isArray(member.allowedCourses) ? member.allowedCourses : []);
+    setSelectedUnlockAllClasses(Boolean(member.unlockAllClasses));
+    setSelectedMemberClassIds(
+      Array.isArray(member.unlockedClassIds)
+        ? member.unlockedClassIds.filter((x: unknown): x is string => typeof x === "string")
+        : []
+    );
+    setShowIndividualClassesPicker(false);
     setCustomRoleTitle(member.roleTitle || "");
 
     if (member.role === "admin") {
@@ -435,6 +446,36 @@ export default function MembersDashboard() {
     );
   };
 
+  const handleSelectAllCourses = () => {
+    setSelectedCourses([...ALL_COURSE_TRACK_IDS]);
+  };
+
+  const handleClearAllCourses = () => {
+    setSelectedCourses([]);
+  };
+
+  const handleToggleMemberClass = (classId: string) => {
+    setSelectedMemberClassIds((prev) =>
+      prev.includes(classId) ? prev.filter((id) => id !== classId) : [...prev, classId]
+    );
+  };
+
+  const handleSetCourseMemberClasses = (courseId: CourseTrackId, select: boolean) => {
+    const course = CURRICULUM_COURSES.find((c) => c.id === courseId);
+    if (!course) return;
+    const liveIds = course.months
+      .flatMap((m) => m.classes)
+      .filter((c) => c.status === "live")
+      .map((c) => c.id);
+    if (liveIds.length === 0) return;
+    const liveIdSet = new Set(liveIds);
+    setSelectedMemberClassIds((prev) =>
+      select
+        ? Array.from(new Set([...prev, ...liveIds]))
+        : prev.filter((id) => !liveIdSet.has(id))
+    );
+  };
+
   const handleSaveRole = async () => {
     if (!editingMember) return;
     setIsSavingRole(true);
@@ -462,6 +503,8 @@ export default function MembersDashboard() {
         role: finalRole,
         permissions: finalPermissions,
         allowedCourses: selectedCourses,
+        unlockAllClasses: finalRole === "admin" ? true : selectedUnlockAllClasses,
+        unlockedClassIds: Array.from(new Set(selectedMemberClassIds)),
         rolePreset: safePreset,
         roleTitle: finalTitle,
       });
@@ -681,6 +724,9 @@ export default function MembersDashboard() {
           createForm.role === "admin"
             ? ALL_COURSE_TRACK_IDS
             : createForm.allowedCourses,
+        unlockAllClasses:
+          createForm.role === "admin" ? true : createForm.unlockAllClasses,
+        unlockedClassIds: [],
         createdByAdmin: true,
         joinedAt: nowIso,
         createdAt: nowIso,
@@ -938,14 +984,19 @@ export default function MembersDashboard() {
     if (member.role === "admin") {
       return (
         <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "#0369a1" }}>
-          All Courses (Admin)
+          All Courses &amp; Classes (Admin)
         </span>
       );
     }
     const list: CourseTrackId[] = Array.isArray(member.allowedCourses)
       ? member.allowedCourses
       : [];
-    if (list.length === 0) {
+    const hasAllClasses = member.unlockAllClasses === true;
+    const customClassCount = Array.isArray(member.unlockedClassIds)
+      ? member.unlockedClassIds.filter((x: unknown) => typeof x === "string").length
+      : 0;
+
+    if (list.length === 0 && !hasAllClasses && customClassCount === 0) {
       return (
         <span style={{ fontSize: "0.72rem", color: "#9ca3af", fontWeight: 600 }}>
           No courses unlocked
@@ -973,6 +1024,37 @@ export default function MembersDashboard() {
             </span>
           );
         })}
+        {hasAllClasses ? (
+          <span
+            style={{
+              fontSize: "0.7rem",
+              fontWeight: 700,
+              padding: "2px 7px",
+              borderRadius: "999px",
+              background: "#fef3c7",
+              color: "#92400e",
+              border: "1px solid #fcd34d",
+            }}
+            title="All live classes unlocked for this member (overrides global class locks)"
+          >
+            All Classes Unlocked
+          </span>
+        ) : customClassCount > 0 ? (
+          <span
+            style={{
+              fontSize: "0.7rem",
+              fontWeight: 700,
+              padding: "2px 7px",
+              borderRadius: "999px",
+              background: "#eff6ff",
+              color: "#1d4ed8",
+              border: "1px solid #bfdbfe",
+            }}
+            title="Individual classes unlocked for this member in addition to global unlocks"
+          >
+            +{customClassCount} Custom Class{customClassCount === 1 ? "" : "es"}
+          </span>
+        ) : null}
       </div>
     );
   };
@@ -2452,18 +2534,66 @@ export default function MembersDashboard() {
             </div>
 
             {/* Course Track Access Checkboxes */}
-            <div style={{ marginBottom: "1.5rem" }}>
-              <label
+            <div style={{ marginBottom: "1.25rem" }}>
+              <div
                 style={{
-                  display: "block",
-                  fontSize: "0.9rem",
-                  fontWeight: "bold",
-                  color: "#27211d",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "0.5rem",
+                  flexWrap: "wrap",
                   marginBottom: "0.5rem",
                 }}
               >
-                Allowed Courses (Locked by Default Unless Checked)
-              </label>
+                <label
+                  style={{
+                    fontSize: "0.9rem",
+                    fontWeight: "bold",
+                    color: "#27211d",
+                    margin: 0,
+                  }}
+                >
+                  Allowed Courses (Locked by Default Unless Checked)
+                </label>
+                <div style={{ display: "inline-flex", gap: "0.4rem" }}>
+                  <button
+                    type="button"
+                    disabled={selectedPreset === "admin"}
+                    onClick={handleSelectAllCourses}
+                    style={{
+                      padding: "0.25rem 0.6rem",
+                      borderRadius: "6px",
+                      border: "1px solid #d9aeb8",
+                      background: "#fbf0f2",
+                      color: "#6B0F24",
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      cursor: selectedPreset === "admin" ? "not-allowed" : "pointer",
+                      opacity: selectedPreset === "admin" ? 0.5 : 1,
+                    }}
+                  >
+                    Grant All Courses
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedPreset === "admin"}
+                    onClick={handleClearAllCourses}
+                    style={{
+                      padding: "0.25rem 0.6rem",
+                      borderRadius: "6px",
+                      border: "1px solid #dfd7cc",
+                      background: "#f4f1eb",
+                      color: "#6f665e",
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      cursor: selectedPreset === "admin" ? "not-allowed" : "pointer",
+                      opacity: selectedPreset === "admin" ? 0.5 : 1,
+                    }}
+                  >
+                    Clear All
+                  </button>
+                </div>
+              </div>
               <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
                 {CURRICULUM_COURSES.map((course) => {
                   const checked =
@@ -2514,6 +2644,233 @@ export default function MembersDashboard() {
                   );
                 })}
               </div>
+            </div>
+
+            {/* Per-Member Class Unlock Override Section */}
+            <div style={{ marginBottom: "1.5rem" }}>
+              <label
+                style={{
+                  display: "block",
+                  fontSize: "0.9rem",
+                  fontWeight: "bold",
+                  color: "#27211d",
+                  marginBottom: "0.5rem",
+                }}
+              >
+                Class Unlock Access (This Member Only)
+              </label>
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: "0.7rem",
+                  padding: "0.8rem 0.95rem",
+                  borderRadius: "9px",
+                  background:
+                    selectedPreset === "admin" || selectedUnlockAllClasses
+                      ? "#fffbeb"
+                      : "#faf8f4",
+                  border: `1px solid ${
+                    selectedPreset === "admin" || selectedUnlockAllClasses
+                      ? "#fcd34d"
+                      : "#e8e0d6"
+                  }`,
+                  cursor: selectedPreset === "admin" ? "not-allowed" : "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={selectedPreset === "admin" || selectedUnlockAllClasses}
+                  disabled={selectedPreset === "admin"}
+                  onChange={(e) => setSelectedUnlockAllClasses(e.target.checked)}
+                  style={{ marginTop: "0.2rem", accentColor: "#6B0F24" }}
+                />
+                <div>
+                  <div style={{ fontWeight: 750, fontSize: "0.9rem", color: "#27211d" }}>
+                    Unlock All Classes for This Member
+                  </div>
+                  <div style={{ fontSize: "0.77rem", color: "#6f665e", marginTop: "0.18rem", lineHeight: 1.45 }}>
+                    Overrides global class locks so this member can open every live class
+                    inside their allowed courses immediately, without unlocking classes for
+                    other members.
+                  </div>
+                </div>
+              </label>
+
+              {selectedPreset !== "admin" &&
+                selectedUnlockAllClasses &&
+                selectedCourses.length === 0 && (
+                  <div
+                    style={{
+                      marginTop: "0.45rem",
+                      padding: "0.5rem 0.75rem",
+                      borderRadius: "7px",
+                      background: "#fef3c7",
+                      border: "1px solid #fcd34d",
+                      color: "#92400e",
+                      fontSize: "0.76rem",
+                      fontWeight: 600,
+                    }}
+                  >
+                    Note: Check at least one course above so this member can view those
+                    unlocked classes.
+                  </div>
+                )}
+
+              {selectedPreset !== "admin" && !selectedUnlockAllClasses && (
+                <div style={{ marginTop: "0.6rem" }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowIndividualClassesPicker((prev) => !prev)}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "0.4rem",
+                      padding: "0.42rem 0.75rem",
+                      borderRadius: "7px",
+                      border: "1px solid #d5cab9",
+                      background: showIndividualClassesPicker ? "#eff6ff" : "#ffffff",
+                      color: showIndividualClassesPicker ? "#1d4ed8" : "#27211d",
+                      fontSize: "0.78rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <span>
+                      {showIndividualClassesPicker ? "▾" : "▸"} Unlock Specific Classes Only (
+                      {selectedMemberClassIds.length} selected)
+                    </span>
+                  </button>
+
+                  {showIndividualClassesPicker && (
+                    <div
+                      style={{
+                        marginTop: "0.55rem",
+                        maxHeight: "240px",
+                        overflowY: "auto",
+                        padding: "0.75rem",
+                        borderRadius: "9px",
+                        background: "#faf8f4",
+                        border: "1px solid #e5dccf",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "0.75rem",
+                      }}
+                    >
+                      {CURRICULUM_COURSES.map((course) => {
+                        const liveCourseClasses = course.months
+                          .flatMap((m) => m.classes)
+                          .filter((c) => c.status === "live");
+                        if (liveCourseClasses.length === 0) return null;
+                        const courseAllowed = selectedCourses.includes(course.id);
+
+                        return (
+                          <div key={course.id}>
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: "0.5rem",
+                                marginBottom: "0.4rem",
+                                flexWrap: "wrap",
+                              }}
+                            >
+                              <div style={{ fontSize: "0.8rem", fontWeight: 800, color: "#6B0F24" }}>
+                                {course.name}
+                                {!courseAllowed && (
+                                  <span
+                                    style={{
+                                      marginLeft: "0.4rem",
+                                      fontSize: "0.7rem",
+                                      fontWeight: 600,
+                                      color: "#b45309",
+                                    }}
+                                  >
+                                    (course unchecked above)
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ display: "inline-flex", gap: "0.3rem" }}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetCourseMemberClasses(course.id, true)}
+                                  style={{
+                                    padding: "0.15rem 0.45rem",
+                                    borderRadius: "5px",
+                                    border: "1px solid #d5cab9",
+                                    background: "#ffffff",
+                                    color: "#27211d",
+                                    fontSize: "0.68rem",
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  All
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetCourseMemberClasses(course.id, false)}
+                                  style={{
+                                    padding: "0.15rem 0.45rem",
+                                    borderRadius: "5px",
+                                    border: "1px solid #d5cab9",
+                                    background: "#ffffff",
+                                    color: "#6f665e",
+                                    fontSize: "0.68rem",
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  Clear
+                                </button>
+                              </div>
+                            </div>
+                            <div
+                              style={{
+                                display: "grid",
+                                gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))",
+                                gap: "0.35rem",
+                              }}
+                            >
+                              {liveCourseClasses.map((cls) => {
+                                const checked = selectedMemberClassIds.includes(cls.id);
+                                return (
+                                  <label
+                                    key={cls.id}
+                                    style={{
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: "0.45rem",
+                                      padding: "0.35rem 0.5rem",
+                                      borderRadius: "6px",
+                                      background: checked ? "#eff6ff" : "#ffffff",
+                                      border: `1px solid ${checked ? "#93c5fd" : "#e5dccf"}`,
+                                      fontSize: "0.75rem",
+                                      color: "#27211d",
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => handleToggleMemberClass(cls.id)}
+                                      style={{ accentColor: "#6B0F24" }}
+                                    />
+                                    <span>
+                                      <strong>{cls.code}:</strong> {cls.shortTitle}
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Role Preset Selector */}
@@ -2874,6 +3231,7 @@ export default function MembersDashboard() {
                               institution: "",
                               role: "member",
                               allowedCourses: ["junior_explorers"],
+                              unlockAllClasses: false,
                             });
                           }}
                           style={{
@@ -3129,6 +3487,35 @@ export default function MembersDashboard() {
                         );
                       })}
                     </div>
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "7px",
+                        marginTop: "0.6rem",
+                        paddingTop: "0.55rem",
+                        borderTop: "1px dashed #dfd7cc",
+                        fontSize: "0.8rem",
+                        fontWeight: 700,
+                        color: "#92400e",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={createForm.unlockAllClasses}
+                        onChange={(e) =>
+                          setCreateForm((prev) => ({
+                            ...prev,
+                            unlockAllClasses: e.target.checked,
+                          }))
+                        }
+                        style={{ accentColor: "#6B0F24" }}
+                      />
+                      <span>
+                        Unlock all live classes in selected courses (overrides global locks)
+                      </span>
+                    </label>
                   </div>
                 )}
 

@@ -18,6 +18,8 @@ export const IMMUTABLE_FIELDS = [
   "role",
   "permissions",
   "allowedCourses",
+  "unlockAllClasses",
+  "unlockedClassIds",
 ] as const;
 
 export interface ProfileChangeValues {
