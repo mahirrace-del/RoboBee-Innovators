@@ -1,558 +1,997 @@
 "use client";
 
+import { useEffect, useState, useMemo, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
+import { collection, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { collection, query, onSnapshot, doc, updateDoc, addDoc } from "firebase/firestore";
-import { useEffect, useState, useMemo } from "react";
-import styles from "./admin-finance.module.css";
 import { useAuth } from "@/context/AuthContext";
-import { BUDGET_LINE_CATEGORIES, BudgetLineCategory } from "@/lib/portalRelations";
-import { Wallet, Receipt, Trophy, Cpu, PlusCircle } from "lucide-react";
+import { treasuryFetch } from "@/lib/treasuryClient";
+import {
+  formatBdt,
+  formatMonthShort,
+  type BillingMatrixRow,
+  type ExpenseClaim,
+  type LedgerTransaction,
+  type PaymentSubmission,
+  type TreasuryOverviewPayload,
+} from "@/lib/treasuryTypes";
+import { generateMonthlyStatementPDF, generatePaymentReceiptPDF } from "@/lib/treasuryPdf";
+import { buildWhatsAppDeepLink } from "@/lib/welcomeMessage";
+import { RecordTransactionDrawer } from "@/components/treasury/RecordTransactionDrawer";
+import { CollectFeeDrawer } from "@/components/treasury/CollectFeeDrawer";
+import { ReceiptLightbox } from "@/components/treasury/ReceiptLightbox";
+import { FiscalYearModal } from "@/components/treasury/FiscalYearModal";
+import { MemberCommandDrawer, type MemberDrawerTab } from "@/components/members/MemberCommandDrawer";
+import { ResetPasswordModal } from "@/components/members/ResetPasswordModal";
+import styles from "@/components/treasury/treasury-ui.module.css";
+import {
+  Wallet,
+  PlusCircle,
+  Download,
+  FileText,
+  Receipt,
+  Users,
+  TrendingUp,
+  TrendingDown,
+  AlertCircle,
+  Search,
+  Ban,
+  CheckCircle2,
+  ExternalLink,
+  RefreshCw,
+  BarChart3,
+  Clock,
+  CalendarRange,
+  Sparkles,
+  Lock,
+} from "lucide-react";
 
-export default function AdminFinancePage() {
-  const { user, userData, role, canManage } = useAuth();
+type TreasuryTab = "overview" | "matrix" | "ledger" | "approvals";
+
+function AdminFinanceContent() {
+  const { role, canManage } = useAuth();
   const canAccess = role === "admin" || canManage("manage_finance");
+  const searchParams = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState<"dues" | "ledger">("dues");
-  const [payments, setPayments] = useState<any[]>([]);
-  const [expenses, setExpenses] = useState<any[]>([]);
-  const [competitions, setCompetitions] = useState<any[]>([]);
-  const [userLookup, setUserLookup] = useState<Record<string, { name?: string; email?: string }>>({});
+  const [tab, setTab] = useState<TreasuryTab>(() => {
+    const t = searchParams.get("tab");
+    if (t === "matrix" || t === "ledger" || t === "approvals") return t;
+    return "overview";
+  });
 
-  // Direct Admin Ledger Entry state
-  const [entryTitle, setEntryTitle] = useState("");
-  const [entryType, setEntryType] = useState<"expense" | "income">("expense");
-  const [entryCategory, setEntryCategory] = useState<BudgetLineCategory>("Lab Requisitions & Sensors");
-  const [entryAmount, setEntryAmount] = useState("");
-  const [entryCompId, setEntryCompId] = useState("");
-  const [entryNotes, setEntryNotes] = useState("");
-  const [submittingEntry, setSubmittingEntry] = useState(false);
-  const [isEntryOpen, setIsEntryOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+
+  const [overview, setOverview] = useState<TreasuryOverviewPayload | null>(null);
+  const [selectedYear, setSelectedYear] = useState<string>("");
+  const [fyModalOpen, setFyModalOpen] = useState(false);
+  const [generateMonthKey, setGenerateMonthKey] = useState<string>("");
+  const [matrixMonths, setMatrixMonths] = useState<string[]>([]);
+  const [matrixRows, setMatrixRows] = useState<BillingMatrixRow[]>([]);
+  const [ledgerRows, setLedgerRows] = useState<LedgerTransaction[]>([]);
+  const [submissions, setSubmissions] = useState<PaymentSubmission[]>([]);
+  const [claims, setClaims] = useState<ExpenseClaim[]>([]);
+  const [competitions, setCompetitions] = useState<Array<{ id: string; name: string }>>([]);
+
+  // Filters: Matrix
+  const [matrixSearch, setMatrixSearch] = useState("");
+  const [matrixFilter, setMatrixFilter] = useState<"all" | "unpaid" | "overdue" | "exempt">("all");
+  const [generatingMonth, setGeneratingMonth] = useState(false);
+
+  // Filters: Ledger
+  const [ledgerSearch, setLedgerSearch] = useState("");
+  const [ledgerDirection, setLedgerDirection] = useState("all");
+  const [ledgerAccount, setLedgerAccount] = useState("");
+  const [ledgerCategory, setLedgerCategory] = useState("");
+  const [ledgerStatus, setLedgerStatus] = useState("all");
+  const [ledgerMonth, setLedgerMonth] = useState("");
+
+  // Drawers & Modals
+  const [recordOpen, setRecordOpen] = useState(false);
+  const [collectOpen, setCollectOpen] = useState(false);
+  const [collectTargetUid, setCollectTargetUid] = useState<string | undefined>(undefined);
+  const [collectTargetInvoices, setCollectTargetInvoices] = useState<string[]>([]);
+  const [receiptView, setReceiptView] = useState<{ url: string; title?: string } | null>(null);
+  const [drawerMember, setDrawerMember] = useState<{ uid: string; tab: MemberDrawerTab } | null>(null);
+  const [resetMember, setResetMember] = useState<any | null>(null);
+
+  // Void dialog
+  const [voidTarget, setVoidTarget] = useState<LedgerTransaction | null>(null);
+  const [voidReason, setVoidReason] = useState("");
+  const [voiding, setVoiding] = useState(false);
+
+  // Payout wallet picker per claim
+  const [claimPayoutWallet, setClaimPayoutWallet] = useState<Record<string, string>>({});
+
+  const flashToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(""), 3500);
+  };
+
+  const loadAll = useCallback(async (overrideYear?: string) => {
+    if (!canAccess) return;
+    setLoading(true);
+    setError("");
+    const yr = overrideYear ?? selectedYear;
+    const qs = yr ? `?year=${encodeURIComponent(yr)}` : "";
+    try {
+      const [ov, mx, ld, subs, cl] = await Promise.all([
+        treasuryFetch<TreasuryOverviewPayload>(`/api/treasury/overview${qs}`),
+        treasuryFetch<{ months: string[]; rows: BillingMatrixRow[] }>(`/api/treasury/billing-matrix${qs}`),
+        treasuryFetch<{ transactions: LedgerTransaction[] }>(`/api/treasury/ledger${qs}`),
+        treasuryFetch<{ submissions: PaymentSubmission[] }>("/api/treasury/submissions?status=pending"),
+        treasuryFetch<{ claims: ExpenseClaim[] }>("/api/treasury/claims?scope=all&status=pending"),
+      ]);
+      setOverview(ov);
+      if (!yr && ov.selectedYear) {
+        setSelectedYear(String(ov.selectedYear));
+      }
+      if (!generateMonthKey) {
+        setGenerateMonthKey(
+          ov.selectedYear !== "all" && ov.selectedYear > 2026
+            ? `${ov.selectedYear}-01`
+            : ov.summary.currentMonth
+        );
+      }
+      setMatrixMonths(mx.months || []);
+      setMatrixRows(mx.rows || []);
+      setLedgerRows(ld.transactions || []);
+      setSubmissions(subs.submissions || []);
+      setClaims(cl.claims || []);
+    } catch (err: any) {
+      setError(err?.message || "Failed to load Treasury data.");
+    } finally {
+      setLoading(false);
+    }
+  }, [canAccess, selectedYear, generateMonthKey]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
 
   useEffect(() => {
     if (!canAccess) return;
-    const q = query(collection(db, "payments"));
-    const unsubPay = onSnapshot(q, (snapshot) => {
-      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as any));
-      data.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
-      setPayments(data);
-    });
-
-    const unsubExp = onSnapshot(collection(db, "treasury_expenses"), (snapshot) => {
-      const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as any));
-      data.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
-      setExpenses(data);
-    });
-
-    const unsubComp = onSnapshot(collection(db, "competitions"), (snapshot) => {
-      setCompetitions(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
-
-    const unsubUsers = onSnapshot(collection(db, "users"), (snapshot) => {
-      const map: Record<string, { name?: string; email?: string }> = {};
-      snapshot.docs.forEach((d) => {
-        const udata = d.data();
-        const displayName = udata.name || udata.displayName || udata.fullName;
-        map[d.id] = { name: displayName, email: udata.email };
-        if (udata.email) {
-          map[udata.email.toLowerCase()] = { name: displayName, email: udata.email };
-        }
-      });
-      setUserLookup(map);
-    });
-
-    return () => {
-      unsubPay();
-      unsubExp();
-      unsubComp();
-      unsubUsers();
-    };
+    getDocs(collection(db, "competitions"))
+      .then((snap) => setCompetitions(snap.docs.map((d) => ({ id: d.id, name: String(d.data().name || "Competition") }))))
+      .catch(() => {});
   }, [canAccess]);
 
-  const handleVerify = async (paymentId: string) => {
-    try {
-      await updateDoc(doc(db, "payments", paymentId), {
-        status: "verified",
-        verifiedBy: user?.email
-      });
-      alert("Payment verified successfully!");
-    } catch (error) {
-      console.error("Error verifying payment:", error);
-      alert("Failed to verify payment.");
+  const filteredMatrix = useMemo(() => {
+    const q = matrixSearch.trim().toLowerCase();
+    return matrixRows.filter((row) => {
+      if (matrixFilter === "unpaid" && row.totalDueBdt <= 0) return false;
+      if (matrixFilter === "overdue" && row.unpaidCount < 2) return false;
+      if (matrixFilter === "exempt" && row.feeProfile.billing_status !== "exempt") return false;
+      if (!q) return true;
+      return [row.name, row.email, row.memberCode, row.phone]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }, [matrixRows, matrixSearch, matrixFilter]);
+
+  const filteredLedger = useMemo(() => {
+    const q = ledgerSearch.trim().toLowerCase();
+    return ledgerRows.filter((t) => {
+      if (ledgerDirection !== "all" && t.direction !== ledgerDirection) return false;
+      if (ledgerAccount && t.account_id !== ledgerAccount && t.to_account_id !== ledgerAccount) return false;
+      if (ledgerCategory && t.category_id !== ledgerCategory) return false;
+      if (ledgerStatus !== "all" && t.status !== ledgerStatus) return false;
+      if (ledgerMonth && !String(t.txn_date || "").startsWith(ledgerMonth)) return false;
+      if (!q) return true;
+      return [t.title, t.receipt_no, t.member_name, t.txn_ref, t.category_name, t.account_name, t.competition_name, t.created_by_name]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }, [ledgerRows, ledgerSearch, ledgerDirection, ledgerAccount, ledgerCategory, ledgerStatus, ledgerMonth]);
+
+  const handleYearChange = (nextYear: string) => {
+    setSelectedYear(nextYear);
+    if (/^\d{4}$/.test(nextYear)) {
+      setGenerateMonthKey(
+        nextYear === overview?.summary.currentMonth.slice(0, 4)
+          ? overview.summary.currentMonth
+          : `${nextYear}-01`
+      );
     }
+    loadAll(nextYear);
   };
 
-  const handleReject = async (paymentId: string) => {
-    if (!confirm("Are you sure you want to reject this payment request?")) return;
+  const handleGenerateMonth = async () => {
+    const ym = generateMonthKey || overview?.summary.currentMonth || new Date().toISOString().slice(0, 7);
+    setGeneratingMonth(true);
     try {
-      await updateDoc(doc(db, "payments", paymentId), {
-        status: "rejected"
+      const res = await treasuryFetch<{ created: number; skipped: number }>("/api/treasury/billing-matrix", {
+        method: "POST",
+        body: JSON.stringify({ action: "generate_month", billingMonth: ym }),
       });
-    } catch (error) {
-      console.error("Error rejecting payment:", error);
-      alert("Failed to reject payment.");
-    }
-  };
-
-  const handleExpenseDecision = async (expenseId: string, status: "approved" | "rejected") => {
-    try {
-      await updateDoc(doc(db, "treasury_expenses", expenseId), {
-        status,
-        verifiedBy: user?.email,
-      });
-    } catch (err) {
-      console.error("Error updating expense:", err);
-      alert("Failed to update expense claim.");
-    }
-  };
-
-  const handleLogDirectLedgerEntry = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!entryTitle.trim() || !entryAmount) return;
-    setSubmittingEntry(true);
-    const compObj = competitions.find(c => c.id === entryCompId);
-    try {
-      await addDoc(collection(db, "treasury_expenses"), {
-        title: entryTitle.trim(),
-        type: entryType,
-        category: entryCategory,
-        amount: Number(entryAmount),
-        status: "approved",
-        submittedByUid: user?.uid || "admin",
-        submittedByName: userData?.name || user?.email || "Admin",
-        verifiedBy: user?.email,
-        competitionId: entryCompId || null,
-        competitionName: compObj ? compObj.name : null,
-        notes: entryNotes.trim() || null,
-        date: new Date().toISOString(),
-      });
-      setEntryTitle("");
-      setEntryAmount("");
-      setEntryCompId("");
-      setEntryNotes("");
-      setIsEntryOpen(false);
-    } catch (err) {
-      console.error("Error logging ledger entry:", err);
-      alert("Failed to log ledger entry.");
+      flashToast(`Generated ${res.created} new invoices for ${formatMonthShort(ym)} (${res.skipped} already billed).`);
+      await loadAll();
+    } catch (err: any) {
+      setError(err?.message || "Failed to generate monthly invoices.");
     } finally {
-      setSubmittingEntry(false);
+      setGeneratingMonth(false);
     }
   };
 
-  const treasuryMetrics = useMemo(() => {
-    const verifiedDuesIncome = payments
-      .filter(p => p.status === "verified")
-      .reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
-    const approvedSponsorIncome = expenses
-      .filter(e => (e.status === "approved" || e.status === "verified") && (e.type === "income" || e.entryType === "income"))
-      .reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
-    const approvedExpenses = expenses
-      .filter(e => (e.status === "approved" || e.status === "verified") && e.type !== "income" && e.entryType !== "income")
-      .reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
-    const pendingExpenseClaims = expenses.filter(e => e.status === "pending" || e.status === "pending_approval").length;
-    const pendingPaymentCount = payments.filter(p => p.status === "pending_verification").length;
-    return {
-      totalIncome: verifiedDuesIncome + approvedSponsorIncome,
-      approvedExpenses,
-      netBalance: verifiedDuesIncome + approvedSponsorIncome - approvedExpenses,
-      pendingExpenseClaims,
-      pendingPaymentCount,
-    };
-  }, [payments, expenses]);
+  const handleReviewSubmission = async (id: string, action: "approve" | "reject") => {
+    try {
+      await treasuryFetch(`/api/treasury/submissions/${id}/review`, {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      });
+      flashToast(action === "approve" ? "Payment verified & posted to ledger!" : "Payment submission declined.");
+      await loadAll();
+    } catch (err: any) {
+      setError(err?.message || "Failed to process submission.");
+    }
+  };
+
+  const handleReviewClaim = async (id: string, action: "approve" | "reject") => {
+    try {
+      const payoutAccountId = claimPayoutWallet[id] || overview?.accounts[0]?.id;
+      await treasuryFetch(`/api/treasury/claims/${id}/review`, {
+        method: "POST",
+        body: JSON.stringify({ action, payoutAccountId }),
+      });
+      flashToast(action === "approve" ? "Claim approved & posted as expense!" : "Claim declined.");
+      await loadAll();
+    } catch (err: any) {
+      setError(err?.message || "Failed to process claim.");
+    }
+  };
+
+  const handleConfirmVoid = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!voidTarget || voidReason.trim().length < 3) return;
+    setVoiding(true);
+    try {
+      await treasuryFetch(`/api/treasury/ledger/${voidTarget.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ action: "void", voidReason: voidReason.trim() }),
+      });
+      setVoidTarget(null);
+      setVoidReason("");
+      flashToast("Transaction voided and logged in audit trail.");
+      await loadAll();
+    } catch (err: any) {
+      setError(err?.message || "Failed to void transaction.");
+    } finally {
+      setVoiding(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    const header = ["Date", "Receipt", "Direction", "Title", "Category", "Account", "Member", "Ref", "Amount BDT", "Status"];
+    const lines = filteredLedger.map((t) =>
+      [
+        new Date(t.txn_date).toISOString().slice(0, 10),
+        t.receipt_no || "",
+        t.direction,
+        `"${String(t.title).replace(/"/g, '""')}"`,
+        `"${String(t.category_name || "").replace(/"/g, '""')}"`,
+        `"${String(t.account_name || "").replace(/"/g, '""')}"`,
+        `"${String(t.member_name || "").replace(/"/g, '""')}"`,
+        t.txn_ref || "",
+        t.direction === "expense" ? -Number(t.amount_bdt) : Number(t.amount_bdt),
+        t.status,
+      ].join(",")
+    );
+    const blob = new Blob([[header.join(","), ...lines].join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `RoboBee_Ledger_${selectedYear === "all" ? "AllTime" : `FY${selectedYear}`}_${ledgerMonth || "all"}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   if (!canAccess) {
     return (
-      <div className={styles.container} style={{ padding: '3rem 1rem', textAlign: 'center' }}>
-        <h2 style={{ color: '#ff5555', marginBottom: '1rem' }}>Access Restricted</h2>
-        <p style={{ color: 'var(--text-secondary)' }}>You do not have permission to manage club finances.</p>
+      <div className={styles.page}>
+        <div className={`${styles.noticeBanner} ${styles.noticeError}`}>
+          Access restricted. Finance Management or Administrator privileges required.
+        </div>
       </div>
     );
   }
 
+  const maxCashflow = Math.max(
+    1000,
+    ...(overview?.cashflowSeries || []).flatMap((d) => [d.income, d.expense])
+  );
+
+  const renderInvoiceCell = (inv: any | null, isExempt: boolean, row: BillingMatrixRow) => {
+    if (isExempt) return <span className={`${styles.badge} ${styles.badgeGray}`}>Exempt</span>;
+    if (!inv) return <span style={{ color: "#a59b90", fontSize: "0.78rem" }}>—</span>;
+    const cls =
+      inv.status === "paid"
+        ? styles.badgeGreen
+        : inv.status === "pending_verification"
+        ? styles.badgeGold
+        : inv.status === "waived"
+        ? styles.badgeGray
+        : styles.badgeRed;
+    const label =
+      inv.status === "paid"
+        ? "Paid"
+        : inv.status === "pending_verification"
+        ? "Pending"
+        : inv.status === "waived"
+        ? "Waived"
+        : "Due";
+    return (
+      <button
+        type="button"
+        className={`${styles.badge} ${cls}`}
+        style={{ cursor: inv.status === "unpaid" || inv.status === "partial" ? "pointer" : "default" }}
+        onClick={() => {
+          if (inv.status === "unpaid" || inv.status === "partial") {
+            setCollectTargetUid(row.uid);
+            setCollectTargetInvoices([inv.id]);
+            setCollectOpen(true);
+          } else {
+            setDrawerMember({ uid: row.uid, tab: "billing" });
+          }
+        }}
+        title={inv.status === "unpaid" ? "Click to mark paid" : "View member billing"}
+      >
+        {label}
+      </button>
+    );
+  };
+
+  const activeFyObj = useMemo(() => {
+    if (!overview || selectedYear === "all") return null;
+    const yr = Number(selectedYear || overview.activeFiscalYear);
+    return (overview.fiscalYears || []).find((f) => f.year === yr) || null;
+  }, [overview, selectedYear]);
+
+  const periodLabel =
+    selectedYear === "all"
+      ? "All-Time Archive"
+      : `FY ${selectedYear || overview?.activeFiscalYear || 2026}`;
+
   return (
-    <div className={styles.container}>
-      <div className={styles.header} style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "1rem" }}>
+    <div className={styles.page}>
+      {/* Header */}
+      <div className={styles.pageHeader}>
         <div>
-          <h1 style={{ fontSize: '2rem', color: 'var(--text-primary)', margin: 0 }}>Financial Treasury &amp; Requisition Ledger</h1>
-          <p style={{ color: 'var(--text-secondary)', marginTop: "0.25rem" }}>
-            Verify member bKash dues, approve hardware/competition expense claims, and track allocated budget lines.
+          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
+            <h1 className={styles.title}>Treasury &amp; Ledger</h1>
+            {activeFyObj && (
+              <span className={`${styles.badge} ${activeFyObj.status === "closed" ? styles.badgeGray : styles.badgeGreen}`}>
+                {activeFyObj.status === "closed" && <Lock size={11} />}
+                {activeFyObj.label} • {activeFyObj.status === "closed" ? "Closed Archive" : activeFyObj.is_active ? "Active Year" : "Open"}
+              </span>
+            )}
+            {selectedYear === "all" && (
+              <span className={`${styles.badge} ${styles.badgeBlue}`}>All-Time Combined</span>
+            )}
+          </div>
+          <p className={styles.subtitle}>
+            Track Cash &amp; bKash wallets, member fee matrices, expenses, claims, and audit-safe statements.
           </p>
         </div>
-        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.65rem" }}>
-        <div style={{ display: "flex", background: "#ffffff", padding: "0.3rem", borderRadius: "10px", border: "1px solid var(--border-subtle)" }}>
+        <div className={styles.headerActions}>
+          {overview && (
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem", background: "#f0ebe3", border: "1px solid #e2d9cb", borderRadius: 10, padding: "0.22rem 0.45rem" }}>
+              <CalendarRange size={14} color="#6f665e" />
+              <select
+                aria-label="Select Fiscal Year"
+                className={styles.select}
+                style={{ width: 122, minHeight: 32, padding: "0.2rem 0.45rem", fontSize: "0.8rem", fontWeight: 700, border: "none", background: "transparent" }}
+                value={selectedYear || String(overview.activeFiscalYear)}
+                onChange={(e) => handleYearChange(e.target.value)}
+              >
+                {(overview.fiscalYears || []).map((fy) => (
+                  <option key={fy.year} value={String(fy.year)}>
+                    {fy.label}{fy.status === "closed" ? " (Archive)" : ""}
+                  </option>
+                ))}
+                <option value="all">All-Time</option>
+              </select>
+            </div>
+          )}
+          <button type="button" className={styles.secondaryBtn} onClick={() => setFyModalOpen(true)}>
+            <Sparkles size={14} color="#9c6f18" />
+            {(overview?.fiscalYears || []).some((f) => f.year === 2027) ? "Fiscal Years" : "Start 2027 Fresh"}
+          </button>
+          <button type="button" className={styles.secondaryBtn} onClick={() => loadAll()} disabled={loading} title="Refresh">
+            <RefreshCw size={14} /> Refresh
+          </button>
           <button
             type="button"
-            onClick={() => setActiveTab("dues")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.45rem",
-              padding: "0.5rem 0.95rem",
-              borderRadius: "7px",
-              border: "none",
-              background: activeTab === "dues" ? "rgba(245, 184, 0, 0.16)" : "transparent",
-              color: activeTab === "dues" ? "#9c6f18" : "#6f665e",
-              fontWeight: 700,
-              fontSize: "0.84rem",
-              cursor: "pointer",
+            className={styles.goldBtn}
+            onClick={() => {
+              setCollectTargetUid(undefined);
+              setCollectTargetInvoices([]);
+              setCollectOpen(true);
             }}
           >
-            <Wallet size={15} /> Member Dues ({treasuryMetrics.pendingPaymentCount} pending)
+            <Wallet size={15} /> Collect Fee
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("ledger")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.45rem",
-              padding: "0.5rem 0.95rem",
-              borderRadius: "7px",
-              border: "none",
-              background: activeTab === "ledger" ? "rgba(245, 184, 0, 0.16)" : "transparent",
-              color: activeTab === "ledger" ? "#9c6f18" : "#6f665e",
-              fontWeight: 700,
-              fontSize: "0.84rem",
-              cursor: "pointer",
-            }}
-          >
-            <Receipt size={15} /> Expense Queue &amp; Ledger ({treasuryMetrics.pendingExpenseClaims} pending)
+          <button type="button" className={styles.primaryBtn} onClick={() => setRecordOpen(true)}>
+            <PlusCircle size={15} /> Record Entry
           </button>
-        </div>
-        {activeTab === "ledger" && (
-          <button
-            type="button"
-            className={styles.btnAction}
-            onClick={() => setIsEntryOpen((open) => !open)}
-            aria-expanded={isEntryOpen}
-            aria-controls="treasury-entry-form"
-          >
-            <PlusCircle size={16} /> {isEntryOpen ? "Close entry" : "Record entry"}
-          </button>
-        )}
         </div>
       </div>
 
-      {/* KPI Summary Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1.25rem', marginBottom: '2rem' }}>
-        <div className="glass-panel" style={{ padding: '1.35rem', borderLeft: '4px solid #10B981' }}>
-          <h3 style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '0.4rem' }}>Net Treasury Balance</h3>
-          <div style={{ fontSize: '2.1rem', fontWeight: 'bold', color: '#10B981', fontFamily: 'var(--font-mono)' }}>
-            ৳{treasuryMetrics.netBalance.toLocaleString()}
-          </div>
-          <div style={{ fontSize: "0.76rem", color: "#6f665e", marginTop: "0.25rem" }}>
-            Inflow: ৳{treasuryMetrics.totalIncome.toLocaleString()} • Outflow: ৳{treasuryMetrics.approvedExpenses.toLocaleString()}
-          </div>
-        </div>
-        <div className="glass-panel" style={{ padding: '1.35rem', borderLeft: '4px solid #9c6f18' }}>
-          <h3 style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '0.4rem' }}>Pending Member Dues</h3>
-          <div style={{ fontSize: '2.1rem', fontWeight: 'bold', color: '#9c6f18', fontFamily: 'var(--font-mono)' }}>
-            {treasuryMetrics.pendingPaymentCount}
-          </div>
-          <div style={{ fontSize: "0.76rem", color: "#6f665e", marginTop: "0.25rem" }}>
-            {payments.filter(p => p.status === 'verified').length} total verified payments
-          </div>
-        </div>
-        <div className="glass-panel" style={{ padding: '1.35rem', borderLeft: '4px solid #EF4444' }}>
-          <h3 style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '0.4rem' }}>Pending Requisition Claims</h3>
-          <div style={{ fontSize: '2.1rem', fontWeight: 'bold', color: '#EF4444', fontFamily: 'var(--font-mono)' }}>
-            {treasuryMetrics.pendingExpenseClaims}
-          </div>
-          <div style={{ fontSize: "0.76rem", color: "#6f665e", marginTop: "0.25rem" }}>
-            Linked to Lab Inventory &amp; Competitions
-          </div>
-        </div>
+      {/* Tabs */}
+      <div className={styles.tabBar}>
+        <button type="button" className={`${styles.tabBtn} ${tab === "overview" ? styles.tabBtnActive : ""}`} onClick={() => setTab("overview")}>
+          <BarChart3 size={15} /> Overview
+        </button>
+        <button type="button" className={`${styles.tabBtn} ${tab === "matrix" ? styles.tabBtnActive : ""}`} onClick={() => setTab("matrix")}>
+          <Users size={15} /> Member Fees Matrix
+          {(overview?.summary.unpaidDuesCount || 0) > 0 && (
+            <span className={`${styles.tabCount} ${styles.tabCountAlert}`}>{overview?.summary.unpaidDuesCount}</span>
+          )}
+        </button>
+        <button type="button" className={`${styles.tabBtn} ${tab === "ledger" ? styles.tabBtnActive : ""}`} onClick={() => setTab("ledger")}>
+          <Receipt size={15} /> Unified Ledger
+          <span className={styles.tabCount}>{ledgerRows.length}</span>
+        </button>
+        <button type="button" className={`${styles.tabBtn} ${tab === "approvals" ? styles.tabBtnActive : ""}`} onClick={() => setTab("approvals")}>
+          <Clock size={15} /> Approvals Queue
+          {(overview?.summary.totalPendingApprovals || 0) > 0 && (
+            <span className={`${styles.tabCount} ${styles.tabCountAlert}`}>{overview?.summary.totalPendingApprovals}</span>
+          )}
+        </button>
       </div>
 
-      {activeTab === "dues" ? (
-        <div className={`glass-panel ${styles.panel}`}>
-          <h2 style={{ fontSize: '1.2rem', marginBottom: '1rem' }}>Member bKash &amp; Cash Payment Submissions</h2>
-          
-          {payments.length === 0 ? (
-            <div className={styles.emptyState}>No payments recorded yet.</div>
-          ) : (
-            <>
-              {/* Desktop View Table */}
-              <div className={styles.desktopTable}>
-                <table className={styles.table}>
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Member</th>
-                      <th>Type</th>
-                      <th>Amount</th>
-                      <th>Method &amp; Txn</th>
-                      <th>Status</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {payments.map(payment => {
-                      const info = userLookup[payment.userId] || (payment.userEmail ? userLookup[payment.userEmail.toLowerCase()] : null);
-                      const memberName = info?.name || payment.userName;
-                      const memberEmail = info?.email || payment.userEmail || (payment.userId?.includes("@") ? payment.userId : null);
+      {toast && <div className={`${styles.noticeBanner} ${styles.noticeSuccess}`}>{toast}</div>}
+      {error && (
+        <div className={`${styles.noticeBanner} ${styles.noticeError}`}>
+          <span>{error}</span>
+          <button type="button" className={styles.secondaryBtn} onClick={() => loadAll()}>Retry</button>
+        </div>
+      )}
 
-                      return (
-                        <tr key={payment.id}>
-                          <td>{new Date(payment.date).toLocaleDateString()}</td>
-                          <td>
-                            <div>
-                              <div style={{ fontWeight: 700, fontSize: "0.88rem", color: "var(--text-primary)" }}>
-                                {memberName || memberEmail || payment.userId}
-                              </div>
-                              {memberName && memberEmail && (
-                                <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
-                                  {memberEmail}
-                                </div>
-                              )}
-                            </div>
-                          </td>
-                          <td style={{ textTransform: 'capitalize' }}>
-                            {payment.type} {payment.month ? `(${payment.month})` : ''}
-                          </td>
-                          <td style={{ fontWeight: '700', fontFamily: 'var(--font-mono)' }}>
-                            <span style={{ marginRight: "0.2rem" }}>৳</span>{payment.amount}
-                          </td>
-                          <td>
-                            {payment.method}
-                            <br/>
-                            <span style={{ fontSize: '0.8rem', fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)' }}>
-                              {payment.txnId || 'N/A'}
-                            </span>
-                          </td>
-                          <td>
-                            <span className={`${styles.statusBadge} ${
-                              payment.status === 'verified' ? styles.statusApproved : 
-                              payment.status === 'rejected' ? styles.statusRejected : styles.statusPending
-                            }`}>
-                              {payment.status === 'pending_verification' ? 'pending' : payment.status}
-                            </span>
-                          </td>
-                          <td>
-                            {payment.status === 'pending_verification' && (
-                              <div className={styles.actions}>
-                                <button onClick={() => handleVerify(payment.id)} className={styles.approveBtn}>Verify</button>
-                                <button onClick={() => handleReject(payment.id)} className={styles.rejectBtn}>Reject</button>
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+      {loading && !overview ? (
+        <div className={styles.kpiGrid}>
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className={styles.kpiCard} style={{ minHeight: 112, opacity: 0.6 }}>
+              <span className={styles.kpiLabel}>Loading...</span>
+              <span className={styles.kpiValue}>—</span>
+            </div>
+          ))}
+        </div>
+      ) : tab === "overview" && overview ? (
+        <>
+          {/* KPI Strip */}
+          <div className={styles.kpiGrid}>
+            <div className={styles.kpiCard} style={{ borderLeft: "4px solid #065f46" }}>
+              <span className={styles.kpiLabel}>{periodLabel} Net Balance</span>
+              <span className={styles.kpiValue} style={{ color: overview.summary.netBalanceBdt >= 0 ? "#065f46" : "#b91c1c" }}>
+                {formatBdt(overview.summary.netBalanceBdt)}
+              </span>
+              <span className={styles.kpiMeta}>
+                In {formatBdt(overview.summary.totalInflowBdt)} • Out {formatBdt(overview.summary.totalOutflowBdt)}
+              </span>
+            </div>
+
+            {overview.accounts.map((acc) => (
+              <div key={acc.id} className={styles.kpiCard} style={{ borderLeft: `4px solid ${acc.account_type === "mobile_money" ? "#e2136f" : acc.account_type === "bank" ? "#1d4ed8" : "#9c6f18"}` }}>
+                <span className={styles.kpiLabel}>{acc.name}</span>
+                <span className={styles.kpiValue}>{formatBdt(acc.current_balance_bdt)}</span>
+                <span className={styles.kpiMeta}>{acc.account_number || acc.account_type.replace("_", " ")}</span>
               </div>
+            ))}
 
-              {/* Mobile View: Transaction Stream Cards */}
-              <div className={styles.mobileCardList}>
-                {payments.map(payment => {
-                  const info = userLookup[payment.userId] || (payment.userEmail ? userLookup[payment.userEmail.toLowerCase()] : null);
-                  const memberName = info?.name || payment.userName || info?.email || payment.userId;
+            <button
+              type="button"
+              className={`${styles.kpiCard} ${styles.kpiCardClickable}`}
+              style={{ borderLeft: "4px solid #dc2626", textAlign: "left" }}
+              onClick={() => {
+                setMatrixFilter("unpaid");
+                setTab("matrix");
+              }}
+            >
+              <span className={styles.kpiLabel}>Open Member Dues</span>
+              <span className={styles.kpiValue} style={{ color: "#b91c1c" }}>
+                {formatBdt(overview.summary.unpaidDuesBdt)}
+              </span>
+              <span className={styles.kpiMeta}>{overview.summary.unpaidDuesCount} unpaid invoices → View Matrix</span>
+            </button>
+          </div>
 
-                  return (
-                    <div key={payment.id} className={styles.paymentCard}>
-                      <div className={styles.paymentCardHeader}>
-                        <div>
-                          <div className={styles.paymentAmount}>
-                            <span style={{ marginRight: "0.2rem" }}>৳</span>{payment.amount}
-                          </div>
-                          <div className={styles.paymentType}>
-                            {payment.type} {payment.month ? `(${payment.month})` : ''}
-                          </div>
-                        </div>
-                        <span className={`${styles.statusBadge} ${
-                          payment.status === 'verified' ? styles.statusApproved : 
-                          payment.status === 'rejected' ? styles.statusRejected : styles.statusPending
-                        }`}>
-                          {payment.status === 'pending_verification' ? 'pending' : payment.status}
+          {/* Pending attention strip */}
+          {overview.summary.totalPendingApprovals > 0 && (
+            <div className={styles.noticeBanner}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem" }}>
+                <AlertCircle size={16} />
+                <strong>{overview.summary.totalPendingApprovals} pending approval{overview.summary.totalPendingApprovals === 1 ? "" : "s"}:</strong>{" "}
+                {overview.summary.pendingSubmissionsCount} payment verification(s) &amp; {overview.summary.pendingClaimsCount} expense claim(s).
+              </span>
+              <button type="button" className={styles.primaryBtn} onClick={() => setTab("approvals")}>
+                Review Queue &rarr;
+              </button>
+            </div>
+          )}
+
+          {/* Charts Row */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "1rem" }}>
+            {/* 6-Month Cashflow Bar Chart */}
+            <div className={styles.card}>
+              <div className={styles.cardHeader}>
+                <h2 className={styles.cardTitle}>{periodLabel} Cashflow</h2>
+                <span style={{ fontSize: "0.78rem", color: "#6f665e" }}>
+                  <span style={{ color: "#065f46", fontWeight: 700 }}>■ Inflow</span>{" "}
+                  <span style={{ color: "#84243a", fontWeight: 700, marginLeft: 8 }}>■ Outflow</span>
+                </span>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: `repeat(${overview.cashflowSeries.length}, 1fr)`, gap: "0.7rem", alignItems: "end", height: 190, paddingTop: "1rem" }}>
+                {overview.cashflowSeries.map((pt) => (
+                  <div key={pt.month} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "0.35rem", height: "100%", justifyContent: "flex-end" }}>
+                    <div style={{ display: "flex", alignItems: "flex-end", gap: 4, height: 138, width: "100%", justifyContent: "center" }}>
+                      <div
+                        title={`Inflow: ${formatBdt(pt.income)}`}
+                        style={{
+                          width: "38%",
+                          maxWidth: 22,
+                          height: `${Math.max(pt.income > 0 ? 6 : 2, Math.round((pt.income / maxCashflow) * 100))}%`,
+                          background: "#10b981",
+                          borderRadius: "6px 6px 0 0",
+                        }}
+                      />
+                      <div
+                        title={`Outflow: ${formatBdt(pt.expense)}`}
+                        style={{
+                          width: "38%",
+                          maxWidth: 22,
+                          height: `${Math.max(pt.expense > 0 ? 6 : 2, Math.round((pt.expense / maxCashflow) * 100))}%`,
+                          background: "#84243a",
+                          borderRadius: "6px 6px 0 0",
+                        }}
+                      />
+                    </div>
+                    <span style={{ fontSize: "0.7rem", color: "#6f665e", fontWeight: 700 }}>
+                      {pt.label.split(" ")[0]}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Expense Spend by Category */}
+            <div className={styles.card}>
+              <div className={styles.cardHeader}>
+                <h2 className={styles.cardTitle}>Spending by Category</h2>
+                <span style={{ fontSize: "0.78rem", color: "#6f665e" }}>
+                  Total {formatBdt(overview.summary.totalOutflowBdt)}
+                </span>
+              </div>
+              {overview.expenseByCategory.length === 0 ? (
+                <div className={styles.emptyState}>No expenses posted yet.</div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+                  {overview.expenseByCategory.map((cat) => (
+                    <div key={cat.categoryId}>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.84rem", marginBottom: "0.3rem" }}>
+                        <strong>{cat.name}</strong>
+                        <span style={{ fontFamily: "var(--font-mono)", fontWeight: 700 }}>
+                          {formatBdt(cat.total)} ({cat.percentage}%)
                         </span>
                       </div>
-
-                      <div className={styles.paymentMeta}>
-                        <div>Date: <strong>{new Date(payment.date).toLocaleDateString()}</strong></div>
-                        <div>Member: <strong>{memberName}</strong></div>
-                        <div>Method: <strong>{payment.method}</strong></div>
-                        {payment.txnId && (
-                          <div>Txn ID: <code style={{ color: 'var(--accent-primary)', fontSize: '0.85rem' }}>{payment.txnId}</code></div>
-                        )}
+                      <div style={{ height: 9, borderRadius: 999, background: "#f0ebe3", overflow: "hidden" }}>
+                        <div style={{ height: "100%", width: `${cat.percentage}%`, background: "#84243a", borderRadius: 999 }} />
                       </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
 
-                      {payment.status === 'pending_verification' && (
-                        <div className={styles.mobileActionRow}>
-                          <button onClick={() => handleVerify(payment.id)} className={styles.approveBtn}>
-                            ✓ Verify
-                          </button>
-                          <button onClick={() => handleReject(payment.id)} className={styles.rejectBtn}>
-                            ✕ Reject
+          {/* Recent Transactions */}
+          <div className={styles.card}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.cardTitle}>Recent Ledger Activity</h2>
+              <button type="button" className={styles.secondaryBtn} onClick={() => setTab("ledger")}>
+                Open Full Ledger &rarr;
+              </button>
+            </div>
+            <div className={styles.tableWrap}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Receipt</th>
+                    <th>Description</th>
+                    <th>Wallet</th>
+                    <th style={{ textAlign: "right" }}>Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {overview.recentTransactions.slice(0, 6).map((t) => (
+                    <tr key={t.id}>
+                      <td>{new Date(t.txn_date).toLocaleDateString()}</td>
+                      <td style={{ fontFamily: "var(--font-mono)", fontSize: "0.78rem", color: "#6f665e" }}>{t.receipt_no}</td>
+                      <td>
+                        <strong>{t.title}</strong>
+                        <div style={{ fontSize: "0.75rem", color: "#6f665e" }}>{t.category_name || "Transfer"}</div>
+                      </td>
+                      <td>{t.account_name}</td>
+                      <td style={{ textAlign: "right", fontFamily: "var(--font-mono)", fontWeight: 800, color: t.direction === "income" ? "#065f46" : t.direction === "expense" ? "#b91c1c" : "#1d4ed8" }}>
+                        {t.direction === "income" ? "+" : t.direction === "expense" ? "-" : "⇄"} {formatBdt(t.amount_bdt)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      ) : tab === "matrix" ? (
+        <div className={styles.card}>
+          <div className={styles.cardHeader}>
+            <div>
+              <h2 className={styles.cardTitle}>Member Fees Matrix</h2>
+              <p className={styles.subtitle} style={{ marginTop: 2 }}>
+                Click any <strong>Due</strong> pill to collect immediately, or click a member name for their 360° drawer.
+              </p>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+              <input
+                type="month"
+                className={styles.input}
+                style={{ width: 155, minHeight: 36 }}
+                value={generateMonthKey}
+                onChange={(e) => setGenerateMonthKey(e.target.value)}
+                aria-label="Month to generate invoices for"
+              />
+              <button type="button" className={styles.secondaryBtn} disabled={generatingMonth} onClick={handleGenerateMonth}>
+                <PlusCircle size={14} />
+                {generatingMonth ? "Generating..." : `Generate ${formatMonthShort(generateMonthKey || overview?.summary.currentMonth)}`}
+              </button>
+            </div>
+          </div>
+
+          <div className={styles.filterRow}>
+            <div style={{ position: "relative", flex: "1 1 260px", maxWidth: 360 }}>
+              <Search size={15} style={{ position: "absolute", left: 11, top: 12, color: "#8a7f74" }} />
+              <input
+                className={styles.input}
+                style={{ paddingLeft: 34 }}
+                placeholder="Search member name, code, phone, email..."
+                value={matrixSearch}
+                onChange={(e) => setMatrixSearch(e.target.value)}
+              />
+            </div>
+            <div className={styles.tabBar}>
+              {(["all", "unpaid", "overdue", "exempt"] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  className={`${styles.tabBtn} ${matrixFilter === f ? styles.tabBtnActive : ""}`}
+                  onClick={() => setMatrixFilter(f)}
+                >
+                  {f === "all" ? "All" : f === "unpaid" ? "Unpaid" : f === "overdue" ? "2+ Unpaid" : "Exempt"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Member</th>
+                  <th>Enrollment</th>
+                  {matrixMonths.map((m) => (
+                    <th key={m}>{formatMonthShort(m)}</th>
+                  ))}
+                  <th style={{ textAlign: "right" }}>Balance Due</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredMatrix.map((row) => {
+                  const isEx = row.feeProfile.billing_status === "exempt";
+                  const reminderText = `Hi ${row.name}, gentle reminder from RoboBee Innovators: open lab dues of ${formatBdt(row.totalDueBdt)}. Pay via bKash 01902821018 or Cash at the lab.`;
+                  return (
+                    <tr key={row.uid}>
+                      <td>
+                        <button
+                          type="button"
+                          onClick={() => setDrawerMember({ uid: row.uid, tab: "billing" })}
+                          style={{ background: "none", border: "none", padding: 0, cursor: "pointer", textAlign: "left" }}
+                        >
+                          <strong style={{ color: "#84243a", display: "block" }}>{row.name}</strong>
+                          <span style={{ fontSize: "0.75rem", color: "#6f665e" }}>
+                            {[row.memberCode || null, row.role === "admin" ? "Admin" : null].filter(Boolean).join(" • ") || row.email}
+                          </span>
+                        </button>
+                      </td>
+                      <td>{renderInvoiceCell(row.enrollmentInvoice, isEx, row)}</td>
+                      {matrixMonths.map((m) => (
+                        <td key={m}>{renderInvoiceCell(row.monthlyInvoices[m] || null, isEx, row)}</td>
+                      ))}
+                      <td style={{ textAlign: "right", fontFamily: "var(--font-mono)", fontWeight: 800, color: row.totalDueBdt > 0 ? "#b91c1c" : "#065f46" }}>
+                        {isEx ? "Exempt" : formatBdt(row.totalDueBdt)}
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", gap: "0.35rem" }}>
+                          {!isEx && row.totalDueBdt > 0 && (
+                            <button
+                              type="button"
+                              className={styles.primaryBtn}
+                              style={{ padding: "0.3rem 0.62rem", fontSize: "0.74rem" }}
+                              onClick={() => {
+                                setCollectTargetUid(row.uid);
+                                setCollectTargetInvoices(
+                                  row.allInvoices.filter((i) => i.status === "unpaid" || i.status === "partial").map((i) => i.id)
+                                );
+                                setCollectOpen(true);
+                              }}
+                            >
+                              Collect
+                            </button>
+                          )}
+                          {!isEx && row.totalDueBdt > 0 && row.phone && (
+                            <a
+                              href={buildWhatsAppDeepLink(row.phone, reminderText)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className={styles.secondaryBtn}
+                              style={{ padding: "0.3rem 0.55rem", fontSize: "0.74rem", textDecoration: "none" }}
+                              title="Send WhatsApp fee reminder"
+                            >
+                              <ExternalLink size={12} /> WA
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            className={styles.secondaryBtn}
+                            style={{ padding: "0.3rem 0.55rem", fontSize: "0.74rem" }}
+                            onClick={() => setDrawerMember({ uid: row.uid, tab: "billing" })}
+                          >
+                            Manage
                           </button>
                         </div>
-                      )}
-                    </div>
+                      </td>
+                    </tr>
                   );
                 })}
-              </div>
-            </>
-          )}
+                {filteredMatrix.length === 0 && (
+                  <tr>
+                    <td colSpan={matrixMonths.length + 4} className={styles.emptyState}>
+                      No members match this filter.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : tab === "ledger" ? (
+        <div className={styles.card}>
+          <div className={styles.cardHeader}>
+            <h2 className={styles.cardTitle}>Unified Ledger ({filteredLedger.length})</h2>
+            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+              <button type="button" className={styles.secondaryBtn} onClick={handleExportCsv}>
+                <Download size={14} /> Export CSV
+              </button>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                onClick={() =>
+                  generateMonthlyStatementPDF({
+                    periodLabel: ledgerMonth ? `${periodLabel} — ${formatMonthShort(ledgerMonth)}` : periodLabel,
+                    accounts: overview?.accounts || [],
+                    transactions: filteredLedger,
+                  })
+                }
+              >
+                <FileText size={14} /> PDF Statement
+              </button>
+            </div>
+          </div>
+
+          <div className={styles.filterRow}>
+            <div style={{ position: "relative", flex: "1 1 240px" }}>
+              <Search size={15} style={{ position: "absolute", left: 11, top: 12, color: "#8a7f74" }} />
+              <input
+                className={styles.input}
+                style={{ paddingLeft: 34 }}
+                placeholder="Search title, receipt, member, Txn ID..."
+                value={ledgerSearch}
+                onChange={(e) => setLedgerSearch(e.target.value)}
+              />
+            </div>
+            <select className={styles.select} style={{ width: 145 }} value={ledgerDirection} onChange={(e) => setLedgerDirection(e.target.value)}>
+              <option value="all">All Types</option>
+              <option value="income">Income (+)</option>
+              <option value="expense">Expense (-)</option>
+              <option value="transfer">Transfer</option>
+            </select>
+            <select className={styles.select} style={{ width: 175 }} value={ledgerAccount} onChange={(e) => setLedgerAccount(e.target.value)}>
+              <option value="">All Wallets</option>
+              {(overview?.accounts || []).map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+            <select className={styles.select} style={{ width: 195 }} value={ledgerCategory} onChange={(e) => setLedgerCategory(e.target.value)}>
+              <option value="">All Categories</option>
+              {(overview?.categories || []).map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+            <input type="month" className={styles.input} style={{ width: 165 }} value={ledgerMonth} onChange={(e) => setLedgerMonth(e.target.value)} />
+            <select className={styles.select} style={{ width: 125 }} value={ledgerStatus} onChange={(e) => setLedgerStatus(e.target.value)}>
+              <option value="all">All Status</option>
+              <option value="posted">Posted</option>
+              <option value="voided">Voided</option>
+            </select>
+          </div>
+
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Receipt</th>
+                  <th>Description</th>
+                  <th>Wallet</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: "right" }}>Amount</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredLedger.map((t) => (
+                  <tr key={t.id} style={{ opacity: t.status === "voided" ? 0.55 : 1 }}>
+                    <td style={{ whiteSpace: "nowrap" }}>{new Date(t.txn_date).toLocaleDateString()}</td>
+                    <td style={{ fontFamily: "var(--font-mono)", fontSize: "0.78rem", color: "#6f665e", whiteSpace: "nowrap" }}>{t.receipt_no || "—"}</td>
+                    <td>
+                      <strong style={{ textDecoration: t.status === "voided" ? "line-through" : "none" }}>{t.title}</strong>
+                      <div style={{ fontSize: "0.75rem", color: "#6f665e" }}>
+                        {[
+                          t.category_name || (t.direction === "transfer" ? `Transfer → ${t.to_account_name}` : null),
+                          t.competition_name || null,
+                          t.txn_ref ? `Ref: ${t.txn_ref}` : null,
+                          `By ${t.created_by_name}`,
+                        ].filter(Boolean).join(" • ")}
+                      </div>
+                      {t.void_reason && (
+                        <div style={{ fontSize: "0.73rem", color: "#b91c1c" }}>Void reason: {t.void_reason}</div>
+                      )}
+                    </td>
+                    <td>{t.account_name}</td>
+                    <td>
+                      <span className={`${styles.badge} ${t.status === "posted" ? styles.badgeGreen : styles.badgeGray}`}>
+                        {t.status}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: "right", fontFamily: "var(--font-mono)", fontWeight: 800, whiteSpace: "nowrap", color: t.direction === "income" ? "#065f46" : t.direction === "expense" ? "#b91c1c" : "#1d4ed8" }}>
+                      {t.direction === "income" ? <TrendingUp size={13} style={{ verticalAlign: "middle", marginRight: 3 }} /> : t.direction === "expense" ? <TrendingDown size={13} style={{ verticalAlign: "middle", marginRight: 3 }} /> : null}
+                      {t.direction === "income" ? "+" : t.direction === "expense" ? "-" : "⇄"} {formatBdt(t.amount_bdt)}
+                    </td>
+                    <td>
+                      <div style={{ display: "flex", gap: "0.35rem" }}>
+                        {t.receipt_signed_url && (
+                          <button type="button" className={styles.secondaryBtn} style={{ padding: "0.28rem 0.52rem", fontSize: "0.74rem" }} onClick={() => setReceiptView({ url: t.receipt_signed_url!, title: t.title })}>
+                            Receipt
+                          </button>
+                        )}
+                        {t.direction === "income" && t.status === "posted" && (
+                          <button type="button" className={styles.secondaryBtn} style={{ padding: "0.28rem 0.52rem", fontSize: "0.74rem" }} onClick={() => generatePaymentReceiptPDF(t)}>
+                            PDF
+                          </button>
+                        )}
+                        {t.status === "posted" && (
+                          <button type="button" className={styles.dangerBtn} style={{ padding: "0.28rem 0.52rem", fontSize: "0.74rem" }} onClick={() => { setVoidTarget(t); setVoidReason(""); }}>
+                            <Ban size={12} /> Void
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {filteredLedger.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className={styles.emptyState}>
+                      No ledger transactions match the selected filters.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: isEntryOpen ? "repeat(auto-fit, minmax(320px, 1fr))" : "minmax(0, 1fr)", gap: "1.5rem" }}>
-          {/* Direct Admin Ledger Entry Form */}
-          {isEntryOpen && <div id="treasury-entry-form" className={`glass-panel ${styles.panel}`}>
-            <h2 style={{ fontSize: "1.15rem", marginBottom: "0.75rem", display: "flex", alignItems: "center", gap: "0.45rem" }}>
-              <PlusCircle size={18} color="#9c6f18" /> Log Treasury Entry (Sponsorship / Direct Expense)
-            </h2>
-            <form onSubmit={handleLogDirectLedgerEntry} style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-              <div>
-                <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Title / Description</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. TechFest Sponsorship Grant or PCB Fabrication Batch"
-                  value={entryTitle}
-                  onChange={(e) => setEntryTitle(e.target.value)}
-                  style={{ width: "100%", padding: "0.55rem 0.75rem", borderRadius: "8px", background: "#f7f5f1", border: "1px solid var(--border-subtle, #dfd7cc)", color: "#27211d" }}
-                />
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Flow Type</label>
-                  <select
-                    value={entryType}
-                    onChange={(e) => setEntryType(e.target.value as "expense" | "income")}
-                    style={{ width: "100%", padding: "0.55rem 0.75rem", borderRadius: "8px", background: "#f7f5f1", border: "1px solid var(--border-subtle, #dfd7cc)", color: "#27211d" }}
-                  >
-                    <option value="expense">Expense Outflow (-)</option>
-                    <option value="income">Sponsorship / Grant Inflow (+)</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Amount (BDT)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={entryAmount}
-                    onChange={(e) => setEntryAmount(e.target.value)}
-                    style={{ width: "100%", padding: "0.55rem 0.75rem", borderRadius: "8px", background: "#f7f5f1", border: "1px solid var(--border-subtle, #dfd7cc)", color: "#27211d", fontFamily: "var(--font-mono)" }}
-                  />
-                </div>
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Budget Pool</label>
-                  <select
-                    value={entryCategory}
-                    onChange={(e) => setEntryCategory(e.target.value as BudgetLineCategory)}
-                    style={{ width: "100%", padding: "0.55rem 0.75rem", borderRadius: "8px", background: "#f7f5f1", border: "1px solid var(--border-subtle, #dfd7cc)", color: "#27211d" }}
-                  >
-                    {BUDGET_LINE_CATEGORIES.map(c => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Competition Link</label>
-                  <select
-                    value={entryCompId}
-                    onChange={(e) => setEntryCompId(e.target.value)}
-                    style={{ width: "100%", padding: "0.55rem 0.75rem", borderRadius: "8px", background: "#f7f5f1", border: "1px solid var(--border-subtle, #dfd7cc)", color: "#27211d" }}
-                  >
-                    <option value="">General Lab Pool</option>
-                    {competitions.map(c => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Memo / Invoice Reference</label>
-                <input
-                  type="text"
-                  placeholder="Optional receipt or sponsor reference..."
-                  value={entryNotes}
-                  onChange={(e) => setEntryNotes(e.target.value)}
-                  style={{ width: "100%", padding: "0.55rem 0.75rem", borderRadius: "8px", background: "#f7f5f1", border: "1px solid var(--border-subtle, #dfd7cc)", color: "#27211d" }}
-                />
-              </div>
-              <button type="submit" disabled={submittingEntry} className={styles.approveBtn} style={{ padding: "0.7rem 1rem", fontWeight: 700 }}>
-                {submittingEntry ? "Recording..." : "Record Approved Ledger Entry"}
-              </button>
-            </form>
-          </div>}
-
-          {/* Expense Approval Queue & Ledger Stream */}
-          <div className={`glass-panel ${styles.panel}`}>
-            <h2 style={{ fontSize: "1.15rem", marginBottom: "0.75rem" }}>Relational Expense Approval Queue &amp; Ledger</h2>
-            {expenses.length === 0 ? (
-              <div className={styles.emptyState}>No expense claims or requisitions logged yet.</div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: "1rem" }}>
+          {/* Pending Payment Submissions */}
+          <div className={styles.card}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.cardTitle}>
+                <Wallet size={17} color="#065f46" /> Payment Verifications ({submissions.length})
+              </h2>
+            </div>
+            {submissions.length === 0 ? (
+              <div className={styles.emptyState}>All member payment submissions are reviewed!</div>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-                {expenses.map((exp) => (
-                  <div
-                    key={exp.id}
-                    style={{
-                      padding: "0.95rem 1.15rem",
-                      borderRadius: "10px",
-                      background: "var(--bg-primary, #ffffff)",
-                      border: "1px solid var(--border-subtle, #dfd7cc)",
-                      boxShadow: "0 2px 6px rgba(0, 0, 0, 0.03)",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "flex-start",
-                      gap: "0.75rem",
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 700, color: "#27211d", fontSize: "0.95rem" }}>{exp.title}</div>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginTop: "0.3rem", fontSize: "0.75rem", color: "#6f665e" }}>
-                        <span>{exp.category}</span>
-                        <span>• By {exp.submittedByName || exp.submittedByUid}</span>
-                        {exp.competitionName && (
-                          <span style={{ color: "#9c6f18", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
-                            <Trophy size={11} /> {exp.competitionName}
-                          </span>
-                        )}
-                        {(exp.inventoryItemName || exp.partName) && (
-                          <span style={{ color: "#0284c7", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
-                            <Cpu size={11} /> {exp.inventoryItemName || exp.partName}
-                          </span>
-                        )}
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.7rem" }}>
+                {submissions.map((sub) => (
+                  <div key={sub.id} style={{ border: "1px solid #e5ded5", borderRadius: 12, padding: "0.9rem", display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                      <div>
+                        <strong>{sub.member_name}</strong>
+                        <div style={{ fontSize: "0.78rem", color: "#6f665e" }}>
+                          {sub.method} • Ref: <code>{sub.txn_ref || "N/A"}</code>
+                        </div>
+                        <div style={{ fontSize: "0.76rem", color: "#6f665e" }}>
+                          {(sub.invoices || []).map((i) => i.title).join(", ")}
+                        </div>
                       </div>
-                      {exp.notes && (
-                        <div style={{ fontSize: "0.75rem", color: "#64748B", marginTop: "0.25rem" }}>{exp.notes}</div>
-                      )}
+                      <strong style={{ fontFamily: "var(--font-mono)", fontSize: "1.05rem", color: "#065f46" }}>
+                        {formatBdt(sub.amount_bdt)}
+                      </strong>
                     </div>
+                    <div style={{ display: "flex", gap: "0.45rem", justifyContent: "flex-end", flexWrap: "wrap" }}>
+                      {sub.receipt_signed_url && (
+                        <button type="button" className={styles.secondaryBtn} style={{ padding: "0.35rem 0.65rem", fontSize: "0.78rem" }} onClick={() => setReceiptView({ url: sub.receipt_signed_url!, title: `${sub.member_name} — ${sub.method}` })}>
+                          View Receipt
+                        </button>
+                      )}
+                      <button type="button" className={styles.successBtn} onClick={() => handleReviewSubmission(sub.id, "approve")}>
+                        <CheckCircle2 size={14} /> Verify &amp; Post
+                      </button>
+                      <button type="button" className={styles.dangerBtn} onClick={() => handleReviewSubmission(sub.id, "reject")}>
+                        Decline
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
-                    <div style={{ textAlign: "right" }}>
-                      <div style={{
-                        fontFamily: "var(--font-mono)",
-                        fontWeight: 800,
-                        fontSize: "1.02rem",
-                        color: exp.type === "income" ? "#16a34a" : "#9c6f18",
-                      }}>
-                        {exp.type === "income" ? "+" : "-"} ৳ {Number(exp.amount || 0).toLocaleString()}
+          {/* Pending Expense Claims */}
+          <div className={styles.card}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.cardTitle}>
+                <Receipt size={17} color="#84243a" /> Expense Claims ({claims.length})
+              </h2>
+            </div>
+            {claims.length === 0 ? (
+              <div className={styles.emptyState}>No pending expense claims to review!</div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.7rem" }}>
+                {claims.map((cl) => (
+                  <div key={cl.id} style={{ border: "1px solid #e5ded5", borderRadius: 12, padding: "0.9rem", display: "flex", flexDirection: "column", gap: "0.55rem" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                      <div>
+                        <strong>{cl.title}</strong>
+                        <div style={{ fontSize: "0.78rem", color: "#6f665e" }}>
+                          By {cl.submitted_by_name} • {cl.category_name}
+                        </div>
+                        {cl.notes && <div style={{ fontSize: "0.76rem", color: "#5a524b", marginTop: 2 }}>{cl.notes}</div>}
                       </div>
-                      <div style={{ marginTop: "0.35rem", display: "flex", gap: "0.4rem", justifyContent: "flex-end", alignItems: "center" }}>
-                        <span className={`${styles.statusBadge} ${
-                          exp.status === "approved" || exp.status === "verified"
-                            ? styles.statusApproved
-                            : exp.status === "rejected"
-                            ? styles.statusRejected
-                            : styles.statusPending
-                        }`}>
-                          {exp.status === "pending_approval" ? "pending" : exp.status}
-                        </span>
-                        {(exp.status === "pending" || exp.status === "pending_approval") && (
-                          <>
-                            <button onClick={() => handleExpenseDecision(exp.id, "approved")} className={styles.approveBtn}>
-                              Approve
-                            </button>
-                            <button onClick={() => handleExpenseDecision(exp.id, "rejected")} className={styles.rejectBtn}>
-                              Reject
-                            </button>
-                          </>
-                        )}
-                      </div>
+                      <strong style={{ fontFamily: "var(--font-mono)", fontSize: "1.05rem", color: "#b91c1c" }}>
+                        {formatBdt(cl.amount_bdt)}
+                      </strong>
+                    </div>
+                    <div style={{ display: "flex", gap: "0.45rem", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap" }}>
+                      <select
+                        className={styles.select}
+                        style={{ width: 170, minHeight: 34, padding: "0.25rem 0.5rem", fontSize: "0.78rem" }}
+                        value={claimPayoutWallet[cl.id] || overview?.accounts[0]?.id || ""}
+                        onChange={(e) => setClaimPayoutWallet((prev) => ({ ...prev, [cl.id]: e.target.value }))}
+                      >
+                        {(overview?.accounts || []).map((a) => (
+                          <option key={a.id} value={a.id}>Pay from {a.name}</option>
+                        ))}
+                      </select>
+                      {cl.receipt_signed_url && (
+                        <button type="button" className={styles.secondaryBtn} style={{ padding: "0.35rem 0.65rem", fontSize: "0.78rem" }} onClick={() => setReceiptView({ url: cl.receipt_signed_url!, title: cl.title })}>
+                          Receipt
+                        </button>
+                      )}
+                      <button type="button" className={styles.successBtn} onClick={() => handleReviewClaim(cl.id, "approve")}>Approve</button>
+                      <button type="button" className={styles.dangerBtn} onClick={() => handleReviewClaim(cl.id, "reject")}>Reject</button>
                     </div>
                   </div>
                 ))}
@@ -561,6 +1000,111 @@ export default function AdminFinancePage() {
           </div>
         </div>
       )}
+
+      {/* Drawers & Dialogs */}
+      <RecordTransactionDrawer
+        open={recordOpen}
+        onClose={() => setRecordOpen(false)}
+        accounts={overview?.accounts || []}
+        categories={overview?.categories || []}
+        competitions={competitions}
+        onSaved={() => {
+          flashToast("Entry posted to ledger!");
+          loadAll();
+        }}
+      />
+
+      <CollectFeeDrawer
+        open={collectOpen}
+        onClose={() => setCollectOpen(false)}
+        members={matrixRows}
+        accounts={overview?.accounts || []}
+        initialMemberUid={collectTargetUid}
+        initialInvoiceIds={collectTargetInvoices}
+        onCollected={() => {
+          flashToast("Payment collected, posted, and member notified!");
+          loadAll();
+        }}
+      />
+
+      <ReceiptLightbox
+        url={receiptView?.url || null}
+        title={receiptView?.title}
+        onClose={() => setReceiptView(null)}
+      />
+
+      <MemberCommandDrawer
+        memberUid={drawerMember?.uid || null}
+        initialTab={drawerMember?.tab || "billing"}
+        onClose={() => setDrawerMember(null)}
+        onUpdated={loadAll}
+        onOpenResetPassword={(m) => setResetMember(m)}
+        onOpenReceipt={(url, title) => setReceiptView({ url, title })}
+      />
+
+      <ResetPasswordModal member={resetMember} onClose={() => setResetMember(null)} />
+
+      <FiscalYearModal
+        open={fyModalOpen}
+        onClose={() => setFyModalOpen(false)}
+        fiscalYears={overview?.fiscalYears || []}
+        accounts={overview?.accounts || []}
+        activeYear={overview?.activeFiscalYear || 2026}
+        onUpdated={(nextYear, msg) => {
+          if (msg) flashToast(msg);
+          if (nextYear) {
+            handleYearChange(String(nextYear));
+          } else {
+            loadAll();
+          }
+        }}
+      />
+
+      {/* Void Confirmation Modal */}
+      {voidTarget && (
+        <div className={styles.modalOverlay} onClick={() => setVoidTarget(null)} role="dialog" aria-modal="true">
+          <form className={styles.modalCard} onClick={(e) => e.stopPropagation()} onSubmit={handleConfirmVoid}>
+            <div className={styles.drawerHeader}>
+              <div>
+                <h3 className={styles.drawerTitle}>Void Transaction</h3>
+                <p className={styles.drawerSubtitle}>
+                  {voidTarget.receipt_no} • {voidTarget.title} ({formatBdt(voidTarget.amount_bdt)})
+                </p>
+              </div>
+            </div>
+            <div className={styles.drawerBody}>
+              <div className={styles.noticeBanner}>
+                Voiding keeps a tamper-evident audit record and reverses wallet balances (plus reverts any linked paid invoice back to unpaid).
+              </div>
+              <div>
+                <label className={styles.label}>Reason for voiding *</label>
+                <textarea
+                  required
+                  minLength={3}
+                  className={styles.textarea}
+                  placeholder="e.g. Duplicate entry or entered wrong amount..."
+                  value={voidReason}
+                  onChange={(e) => setVoidReason(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className={styles.drawerFooter}>
+              <button type="button" className={styles.secondaryBtn} onClick={() => setVoidTarget(null)}>Cancel</button>
+              <button type="submit" className={styles.dangerBtn} disabled={voiding}>
+                {voiding ? "Voiding..." : "Confirm Void"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
+  );
+}
+
+export default function AdminFinancePage() {
+  return (
+    <Suspense fallback={<div className={styles.emptyState}>Loading Treasury &amp; Ledger...</div>}>
+      <AdminFinanceContent />
+    </Suspense>
   );
 }

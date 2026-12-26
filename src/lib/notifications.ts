@@ -20,6 +20,15 @@ export type NotificationType =
   | "recruitment_application"
   | "profile_change_request"
   | "profile_change_reviewed"
+  | "payment_submitted"
+  | "payment_verified"
+  | "payment_rejected"
+  | "fee_reminder"
+  | "expense_submitted"
+  | "expense_approved"
+  | "expense_rejected"
+  | "access_updated"
+  | "membership_approved"
   | "general_broadcast";
 
 export interface PortalNotification {

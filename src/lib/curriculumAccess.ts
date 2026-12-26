@@ -121,10 +121,22 @@ export function getMemberUnlockedClassIds(userData: any): string[] {
 }
 
 /**
+ * Returns true if an admin has temporarily paused class slide access for this member.
+ * Admins are never paused.
+ */
+export function isMemberAccessPaused(
+  userData: any,
+  role: string | null
+): boolean {
+  return role !== "admin" && userData?.accessPaused === true;
+}
+
+/**
  * Returns true if a specific class is unlocked for this member via:
  * - Admin role or per-member `unlockAllClasses: true` override, OR
  * - Global mutual-zone unlock list (`classes/curriculum_access`), OR
  * - Per-member `unlockedClassIds` list.
+ * Returns false if the member's class access is paused by Admin.
  */
 export function isClassUnlockedForMember(
   classId: string,
@@ -132,6 +144,7 @@ export function isClassUnlockedForMember(
   userData: any,
   role: string | null
 ): boolean {
+  if (isMemberAccessPaused(userData, role)) return false;
   if (hasMemberAllClassesAccess(userData, role)) return true;
   if (
     globalUnlockedIds instanceof Set

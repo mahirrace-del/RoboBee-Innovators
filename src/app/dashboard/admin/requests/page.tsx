@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { RelationalInventoryItem, normalizeInventoryItem } from "@/lib/portalRelations";
 import { generateProcurementPDF, ProcurementItem } from "@/lib/procurementPdf";
+import { treasuryFetch } from "@/lib/treasuryClient";
 
 interface PartRequestItem {
   id: string;
@@ -396,24 +397,27 @@ export default function AdminPartRequestsPage() {
         }
       }
 
-      // STEP C: Log purchase to Treasury Expenses
-      if (actualTotalSpent > 0 || receivedItems.length > 0) {
-        await addDoc(collection(db, "treasury_expenses"), {
-          title: `Procurement: ${arrivingReq.projectName || arrivingReq.partName || "Parts"}`,
-          type: "expense",
-          entryType: "expense",
-          category: "Lab Requisitions & Sensors",
-          amount: Number(actualTotalSpent) || 0,
-          projectId: arrivingReq.projectId || null,
-          projectName: arrivingReq.projectName || null,
-          receiptUrl: receiptImage || null,
-          status: "approved",
-          submittedByUid: user?.uid || "admin",
-          submittedByName: user?.displayName || user?.email || "Admin",
-          verifiedBy: user?.email,
-          notes: `Arrived at lab. Added ${receivedItems.length} components to store for "${arrivingReq.projectName || "General"}".`,
-          date: new Date().toISOString(),
-        });
+      // STEP C: Log purchase to Unified Treasury Ledger ONLY when actual cost > 0
+      if (actualTotalSpent > 0) {
+        try {
+          await treasuryFetch("/api/treasury/ledger", {
+            method: "POST",
+            body: JSON.stringify({
+              direction: "expense",
+              title: `Procurement: ${arrivingReq.projectName || arrivingReq.partName || "Parts"}`,
+              categoryName: "Lab Requisitions & Sensors",
+              amountBdt: Number(actualTotalSpent),
+              method: "Cash",
+              projectId: arrivingReq.projectId || null,
+              projectName: arrivingReq.projectName || null,
+              partRequestId: arrivingReq.id,
+              receiptDataUrl: receiptImage || null,
+              notes: `Arrived at lab. Added ${receivedItems.length} ${receivedItems.length === 1 ? "component" : "components"} to store for "${arrivingReq.projectName || "General"}".`,
+            }),
+          });
+        } catch (ledgerErr: any) {
+          console.warn("Could not post procurement expense to unified ledger:", ledgerErr);
+        }
       }
 
       // STEP D: Update partRequests status to "completed"
@@ -634,7 +638,9 @@ export default function AdminPartRequestsPage() {
           className={styles.card}
           style={{ padding: "3rem", textAlign: "center", color: "#6f665e" }}
         >
-          No requests found under this filter.
+          {filterStatus === "all"
+            ? "No parts requisitions logged yet."
+            : `No ${filterStatus} parts requisitions found.`}
         </div>
       ) : (
         <div className={styles.grid}>

@@ -14,6 +14,7 @@ import {
   getMemberAllowedCourses,
   hasMemberAllClassesAccess,
   isClassUnlockedForMember,
+  isMemberAccessPaused,
   subscribeUnlockedClasses,
 } from "@/lib/curriculumAccess";
 import { subscribeCurriculumProgress } from "@/lib/curriculumQuestions";
@@ -251,6 +252,7 @@ function MemberCurriculumPathwayInner() {
   );
 
   const isCurrentCourseAllowed = isAdmin || allowedCourses.includes(currentCourse.id);
+  const accessPaused = isMemberAccessPaused(userData, role);
 
   const selectedMonth: CurriculumMonth | null = useMemo(() => {
     if (selectedMonthNumber === null || !isCurrentCourseAllowed) return null;
@@ -285,6 +287,45 @@ function MemberCurriculumPathwayInner() {
           Pick your track, follow the unlocked path, and click any open class to study the slides.
         </p>
       </section>
+
+      {accessPaused && (
+        <div
+          style={{
+            background: "#fff8eb",
+            border: "1px solid #f0d7a0",
+            borderLeft: "4px solid #9c6f18",
+            borderRadius: "12px",
+            padding: "0.95rem 1.25rem",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "0.75rem",
+            color: "#5c4212",
+          }}
+        >
+          <div>
+            <strong>Class Access Temporarily Paused</strong>
+            <div style={{ fontSize: "0.86rem", marginTop: "0.2rem" }}>
+              Your lesson slides are paused right now. Please check your lab dues or contact RoboBee Lab to restore access.
+            </div>
+          </div>
+          <a
+            href="/dashboard/finance"
+            style={{
+              background: "#84243a",
+              color: "#ffffff",
+              padding: "0.5rem 0.95rem",
+              borderRadius: "8px",
+              fontSize: "0.84rem",
+              fontWeight: 700,
+              textDecoration: "none",
+            }}
+          >
+            Check My Fees &rarr;
+          </a>
+        </div>
+      )}
 
       {/* 4-Step Progression Selector: Little Makers -> Robotics Foundations -> Intermediate Robotics -> Advanced Robotics */}
       <section aria-label="Course progression">

@@ -204,14 +204,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     if (pathname === "/dashboard/checkout") return "Equipment checkout";
     if (pathname === "/dashboard/inventory") return "Inventory";
     if (pathname === "/dashboard/bom") return "Project budgets";
-    if (pathname === "/dashboard/finance") return "Dues & expenses";
+    if (pathname.startsWith("/dashboard/finance")) return "My Fees & Claims";
     if (pathname === "/dashboard/profile") return "My profile";
     if (pathname.startsWith("/dashboard/admin/curriculum")) return "Classroom";
     if (pathname.startsWith("/dashboard/admin/competitions")) return "Manage competitions";
-    if (pathname.startsWith("/dashboard/admin/finance")) return "Finance";
+    if (pathname.startsWith("/dashboard/admin/finance")) return "Treasury & Ledger";
     if (pathname.startsWith("/dashboard/admin/attendance")) return "Manage attendance";
-    if (pathname.startsWith("/dashboard/admin/requests")) return "Parts requests";
-    if (pathname.startsWith("/dashboard/members")) return "Members & access";
+    if (pathname.startsWith("/dashboard/admin/requests")) return "Parts & Procurement";
+    if (pathname.startsWith("/dashboard/members")) return "Members & Access";
     return "RoboBEE Portal";
   };
 
@@ -359,10 +359,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           href="/dashboard/finance"
           className={isAct("/dashboard/finance")}
           onClick={closeSidebar}
-          title="Dues & Expense Requisitions"
+          title="My Fees & Claims"
         >
           <DollarSign size={18} className={styles.navIcon} />
-          {!sidebarCollapsed && <span className={styles.navLabel}>Dues &amp; Claims</span>}
+          {!sidebarCollapsed && <span className={styles.navLabel}>My Fees &amp; Claims</span>}
         </Link>
         <Link
           href="/dashboard/profile"
@@ -390,10 +390,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             >
               <MessageSquare size={18} className={styles.navIcon} color="#7A1C24" />
               {!sidebarCollapsed && (
-                <>
-                  <span className={styles.navLabel}>Messaging &amp; AI Hub</span>
-                  <span className={styles.navPill}>Admin</span>
-                </>
+                <span className={styles.navLabel}>Messaging &amp; AI</span>
               )}
             </Link>
             <Link
@@ -440,16 +437,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               title="Parts Requisition Queue"
             >
               <Package size={18} className={styles.navIcon} />
-              {!sidebarCollapsed && <span className={styles.navLabel}>Parts Requisitions</span>}
+              {!sidebarCollapsed && <span className={styles.navLabel}>Parts &amp; Procurement</span>}
             </Link>
             <Link
               href="/dashboard/members"
               className={isAct("/dashboard/members")}
               onClick={closeSidebar}
-              title="Manage Members & RBAC"
+              title="Members & Access Control"
             >
               <Users size={18} className={styles.navIcon} />
-              {!sidebarCollapsed && <span className={styles.navLabel}>Members &amp; RBAC</span>}
+              {!sidebarCollapsed && <span className={styles.navLabel}>Members &amp; Access</span>}
             </Link>
             <Link
               href="/dashboard/admin/public-site"
@@ -499,7 +496,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   onClick={closeSidebar}
                 >
                   <Package size={18} className={styles.navIcon} />
-                  {!sidebarCollapsed && <span className={styles.navLabel}>Parts Requisitions</span>}
+                  {!sidebarCollapsed && <span className={styles.navLabel}>Parts &amp; Procurement</span>}
                 </Link>
               )}
               {canManage("manage_competitions") && (

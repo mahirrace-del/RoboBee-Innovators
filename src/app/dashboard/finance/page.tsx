@@ -1,310 +1,466 @@
 "use client";
 
-import { useAuth } from "@/context/AuthContext";
+import { useEffect, useState, useCallback, useMemo, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import { collection, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { collection, query, where, getDocs, addDoc, onSnapshot } from "firebase/firestore";
-import { useEffect, useState } from "react";
-import styles from "./finance.module.css";
-import { BUDGET_LINE_CATEGORIES, BudgetLineCategory } from "@/lib/portalRelations";
-import { Wallet, Receipt, Trophy, Cpu, CheckCircle2, Clock } from "lucide-react";
+import { useAuth } from "@/context/AuthContext";
+import { compressReceiptFile, treasuryFetch } from "@/lib/treasuryClient";
+import {
+  formatBdt,
+  formatMonthShort,
+  type MemberFinanceSummary,
+  type PaymentMethod,
+} from "@/lib/treasuryTypes";
+import { generatePaymentReceiptPDF } from "@/lib/treasuryPdf";
+import { ReceiptLightbox } from "@/components/treasury/ReceiptLightbox";
+import styles from "@/components/treasury/treasury-ui.module.css";
+import {
+  Wallet,
+  Receipt,
+  Copy,
+  Check,
+  Upload,
+  CheckCircle2,
+  ShieldCheck,
+  Download,
+} from "lucide-react";
 
-export default function FinancePage() {
-  const { user, userData } = useAuth();
-  
-  const [activeTab, setActiveTab] = useState<"dues" | "requisitions">("dues");
-  const [payments, setPayments] = useState<any[]>([]);
-  const [submittingPayment, setSubmittingPayment] = useState(false);
-  const [paymentType, setPaymentType] = useState("monthly");
-  const [paymentMonth, setPaymentMonth] = useState(new Date().toISOString().slice(0, 7)); // YYYY-MM
-  const [paymentMethod, setPaymentMethod] = useState("bKash");
-  const [paymentTxn, setPaymentTxn] = useState("");
+function MemberFinanceContent() {
+  const { user } = useAuth();
+  const searchParams = useSearchParams();
+  const [tab, setTab] = useState<"dues" | "claims">(() =>
+    searchParams.get("tab") === "claims" ? "claims" : "dues"
+  );
 
-  // Relational Expense Claim / Requisition State
-  const [myExpenses, setMyExpenses] = useState<any[]>([]);
-  const [competitions, setCompetitions] = useState<any[]>([]);
-  const [inventoryItems, setInventoryItems] = useState<any[]>([]);
+  const [data, setData] = useState<MemberFinanceSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+  const [copiedBkash, setCopiedBkash] = useState(false);
+
+  // Payment submission state
+  const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([]);
+  const [payMethod, setPayMethod] = useState<PaymentMethod>("bKash");
+  const [txnRef, setTxnRef] = useState("");
+  const [payNotes, setPayNotes] = useState("");
+  const [payReceiptUrl, setPayReceiptUrl] = useState<string | null>(null);
+  const [submittingPay, setSubmittingPay] = useState(false);
+
+  // Expense claim state
+  const [competitions, setCompetitions] = useState<Array<{ id: string; name: string }>>([]);
+  const [inventoryItems, setInventoryItems] = useState<Array<{ id: string; name: string }>>([]);
   const [claimTitle, setClaimTitle] = useState("");
-  const [claimCategory, setClaimCategory] = useState<BudgetLineCategory>("Lab Requisitions & Sensors");
+  const [claimCatId, setClaimCatId] = useState("");
   const [claimAmount, setClaimAmount] = useState("");
   const [claimCompId, setClaimCompId] = useState("");
-  const [claimInventoryId, setClaimInventoryId] = useState("");
+  const [claimInvId, setClaimInvId] = useState("");
   const [claimReceiptRef, setClaimReceiptRef] = useState("");
   const [claimNotes, setClaimNotes] = useState("");
+  const [claimReceiptData, setClaimReceiptData] = useState<string | null>(null);
   const [submittingClaim, setSubmittingClaim] = useState(false);
+
+  const [receiptView, setReceiptView] = useState<{ url: string; title?: string } | null>(null);
+
+  const flashToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(""), 4000);
+  };
+
+  const loadMine = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
+    setError("");
+    try {
+      const res = await treasuryFetch<MemberFinanceSummary & { ok: true }>("/api/treasury/my");
+      setData(res);
+      if (res.unpaidInvoices.length > 0) {
+        setSelectedInvoiceIds(res.unpaidInvoices.map((i) => i.id));
+      } else {
+        setSelectedInvoiceIds([]);
+      }
+      if (!claimCatId && res.claimableCategories.length > 0) {
+        setClaimCatId(res.claimableCategories[0].id);
+      }
+    } catch (err: any) {
+      setError(err?.message || "Failed to load your fee records.");
+    } finally {
+      setLoading(false);
+    }
+  }, [user, claimCatId]);
+
+  useEffect(() => {
+    loadMine();
+  }, [loadMine]);
 
   useEffect(() => {
     if (!user) return;
-
-    const fetchPayments = async () => {
-      try {
-        const payQuery = query(collection(db, "payments"), where("userId", "==", user.uid));
-        const paySnap = await getDocs(payQuery);
-        setPayments(paySnap.docs.map(p => ({ id: p.id, ...p.data() })).sort((a: any, b: any) => new Date(b.date).getTime() - new Date(a.date).getTime()));
-      } catch (error) {
-        console.error("Error fetching payments:", error);
-      }
-    };
-    fetchPayments();
-
-    const unsubExpenses = onSnapshot(collection(db, "treasury_expenses"), (snap) => {
-      const list = snap.docs
-        .map(d => ({ id: d.id, ...d.data() } as any))
-        .filter(e => e.submittedByUid === user.uid);
-      list.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
-      setMyExpenses(list);
-    });
-
-    const unsubComps = onSnapshot(collection(db, "competitions"), (snap) => {
-      setCompetitions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
-
-    const unsubInv = onSnapshot(collection(db, "inventory"), (snap) => {
-      setInventoryItems(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
-
-    return () => {
-      unsubExpenses();
-      unsubComps();
-      unsubInv();
-    };
+    getDocs(collection(db, "competitions"))
+      .then((s) => setCompetitions(s.docs.map((d) => ({ id: d.id, name: String(d.data().name || "Competition") }))))
+      .catch(() => {});
+    getDocs(collection(db, "inventory"))
+      .then((s) => setInventoryItems(s.docs.map((d) => ({ id: d.id, name: String(d.data().name || "Part") }))))
+      .catch(() => {});
   }, [user]);
 
-  const handlePaymentSubmit = async (e: React.FormEvent) => {
+  const selectedTotal = useMemo(() => {
+    if (!data) return 0;
+    return data.unpaidInvoices
+      .filter((i) => selectedInvoiceIds.includes(i.id))
+      .reduce((sum, i) => sum + Math.max(0, Number(i.amount_due_bdt) - Number(i.amount_paid_bdt)), 0);
+  }, [data, selectedInvoiceIds]);
+
+  const toggleInv = (id: string) => {
+    setSelectedInvoiceIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleCopyBkash = () => {
+    const num = data?.bkashNumber || "01902821018";
+    navigator.clipboard.writeText(num);
+    setCopiedBkash(true);
+    setTimeout(() => setCopiedBkash(false), 2000);
+  };
+
+  const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
-    setSubmittingPayment(true);
+    setError("");
+    if (selectedInvoiceIds.length === 0) {
+      setError("Select at least one unpaid fee to pay.");
+      return;
+    }
+    if (payMethod === "bKash" && txnRef.trim().length < 4) {
+      setError("Please enter your bKash Transaction ID.");
+      return;
+    }
+
+    setSubmittingPay(true);
     try {
-      const newPayment = {
-        userId: user.uid,
-        type: paymentType,
-        month: paymentType === "monthly" ? paymentMonth : null,
-        amount: 1000,
-        method: paymentMethod,
-        txnId: paymentTxn,
-        status: "pending_verification",
-        date: new Date().toISOString(),
-      };
-      const docRef = await addDoc(collection(db, "payments"), newPayment);
-      setPayments(prev => [{ id: docRef.id, ...newPayment }, ...prev]);
-      alert("Payment submitted for verification!");
-      setPaymentTxn("");
-    } catch (error) {
-      console.error("Error submitting payment:", error);
-      alert("Failed to submit payment.");
+      await treasuryFetch("/api/treasury/my/pay", {
+        method: "POST",
+        body: JSON.stringify({
+          invoiceIds: selectedInvoiceIds,
+          amountBdt: selectedTotal,
+          method: payMethod,
+          txnRef: txnRef.trim() || null,
+          notes: payNotes.trim() || null,
+          receiptDataUrl: payReceiptUrl,
+        }),
+      });
+      setTxnRef("");
+      setPayNotes("");
+      setPayReceiptUrl(null);
+      flashToast("Payment submitted! Admin has been notified to verify your receipt.");
+      await loadMine();
+    } catch (err: any) {
+      setError(err?.message || "Failed to submit payment.");
     } finally {
-      setSubmittingPayment(false);
+      setSubmittingPay(false);
     }
   };
 
-  const handleClaimSubmit = async (e: React.FormEvent) => {
+  const handleSubmitClaim = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !claimTitle.trim() || !claimAmount) return;
+    setError("");
+    if (!claimTitle.trim() || Number(claimAmount) <= 0 || !claimCatId) {
+      setError("Enter a title, category, and positive amount.");
+      return;
+    }
+    const comp = competitions.find((c) => c.id === claimCompId);
+    const inv = inventoryItems.find((i) => i.id === claimInvId);
+
     setSubmittingClaim(true);
-    const compObj = competitions.find(c => c.id === claimCompId);
-    const invObj = inventoryItems.find(i => i.id === claimInventoryId);
     try {
-      await addDoc(collection(db, "treasury_expenses"), {
-        title: claimTitle.trim(),
-        category: claimCategory,
-        type: "expense",
-        amount: Number(claimAmount),
-        status: "pending",
-        submittedByUid: user.uid,
-        submittedByName: userData?.name || user.displayName || user.email || "Team Member",
-        competitionId: claimCompId || null,
-        competitionName: compObj ? compObj.name : null,
-        inventoryItemId: claimInventoryId || null,
-        inventoryItemName: invObj ? invObj.name : null,
-        receiptUrl: claimReceiptRef.trim() || null,
-        notes: claimNotes.trim() || null,
-        date: new Date().toISOString(),
+      await treasuryFetch("/api/treasury/claims", {
+        method: "POST",
+        body: JSON.stringify({
+          title: claimTitle.trim(),
+          categoryId: claimCatId,
+          amountBdt: Number(claimAmount),
+          competitionId: comp?.id || null,
+          competitionName: comp?.name || null,
+          inventoryItemId: inv?.id || null,
+          inventoryItemName: inv?.name || null,
+          receiptRef: claimReceiptRef.trim() || null,
+          notes: claimNotes.trim() || null,
+          receiptDataUrl: claimReceiptData,
+        }),
       });
       setClaimTitle("");
       setClaimAmount("");
       setClaimCompId("");
-      setClaimInventoryId("");
+      setClaimInvId("");
       setClaimReceiptRef("");
       setClaimNotes("");
-      alert("Expense Claim / Purchase Requisition submitted to Admin Treasury Queue!");
-    } catch (error) {
-      console.error("Error submitting claim:", error);
-      alert("Failed to submit expense claim.");
+      setClaimReceiptData(null);
+      flashToast("Expense claim submitted for review!");
+      await loadMine();
+    } catch (err: any) {
+      setError(err?.message || "Failed to submit expense claim.");
     } finally {
       setSubmittingClaim(false);
     }
   };
 
-  const hasEnrollment = payments.some(p => p.type === 'enrollment' && p.status === 'verified');
-  const hasPendingEnrollment = payments.some(p => p.type === 'enrollment' && p.status === 'pending_verification');
-  
-  const currentMonthStr = new Date().toISOString().slice(0, 7);
-  const hasCurrentMonth = payments.some(p => p.type === 'monthly' && p.month === currentMonthStr && p.status === 'verified');
-  const hasPendingCurrentMonth = payments.some(p => p.type === 'monthly' && p.month === currentMonthStr && p.status === 'pending_verification');
-
-  let totalDue = 0;
-  if (!hasEnrollment && !hasPendingEnrollment) totalDue += 1000;
-  if (!hasCurrentMonth && !hasPendingCurrentMonth) totalDue += 1000;
-
   return (
-    <div className={styles.container}>
-      <div className={styles.header} style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "1rem" }}>
+    <div className={styles.page}>
+      <div className={styles.pageHeader}>
         <div>
-          <h1 style={{ fontSize: '2rem', color: 'var(--text-primary)', margin: 0 }}>Lab Fees &amp; Requisition Claims</h1>
-          <p style={{ color: 'var(--text-secondary)', marginTop: "0.25rem" }}>
-            Manage your monthly lab dues or submit hardware/competition expense claims to the Treasury.
+          <h1 className={styles.title}>My Fees &amp; Claims</h1>
+          <p className={styles.subtitle}>
+            View your lab dues, submit bKash/Cash payments, download PDF receipts, or claim hardware expenses.
           </p>
         </div>
-        <div style={{ display: "flex", background: "#ffffff", padding: "0.3rem", borderRadius: "10px", border: "1px solid var(--border-subtle, #dfd7cc)" }}>
-          <button
-            type="button"
-            onClick={() => setActiveTab("dues")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.45rem",
-              padding: "0.5rem 0.95rem",
-              borderRadius: "7px",
-              border: "none",
-              background: activeTab === "dues" ? "rgba(245, 184, 0, 0.16)" : "transparent",
-              color: activeTab === "dues" ? "#9c6f18" : "#6f665e",
-              fontWeight: 700,
-              fontSize: "0.84rem",
-              cursor: "pointer",
-            }}
-          >
+        <div className={styles.tabBar}>
+          <button type="button" className={`${styles.tabBtn} ${tab === "dues" ? styles.tabBtnActive : ""}`} onClick={() => setTab("dues")}>
             <Wallet size={15} /> Membership Dues
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("requisitions")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.45rem",
-              padding: "0.5rem 0.95rem",
-              borderRadius: "7px",
-              border: "none",
-              background: activeTab === "requisitions" ? "rgba(245, 184, 0, 0.16)" : "transparent",
-              color: activeTab === "requisitions" ? "#9c6f18" : "#6f665e",
-              fontWeight: 700,
-              fontSize: "0.84rem",
-              cursor: "pointer",
-            }}
-          >
-            <Receipt size={15} /> Expense Claims ({myExpenses.length})
+          <button type="button" className={`${styles.tabBtn} ${tab === "claims" ? styles.tabBtnActive : ""}`} onClick={() => setTab("claims")}>
+            <Receipt size={15} /> Expense Claims ({data?.claims.length || 0})
           </button>
         </div>
       </div>
 
-      {activeTab === "dues" ? (
+      {toast && <div className={`${styles.noticeBanner} ${styles.noticeSuccess}`}>{toast}</div>}
+      {error && <div className={`${styles.noticeBanner} ${styles.noticeError}`}>{error}</div>}
+
+      {loading && !data ? (
+        <div className={styles.card}>
+          <div className={styles.emptyState}>Loading your account...</div>
+        </div>
+      ) : tab === "dues" && data ? (
         <>
-          <div style={{ marginBottom: '2rem', display: 'flex', gap: '1rem' }}>
-            <div className="glass-panel" style={{ padding: '1.5rem', flex: '1', borderLeft: `4px solid ${totalDue > 0 ? '#dc2626' : '#16a34a'}` }}>
-              <h3 style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', textTransform: 'uppercase', marginBottom: '0.5rem' }}>Total Outstanding Due</h3>
-              <div style={{ fontSize: '2.5rem', fontWeight: 'bold', color: totalDue > 0 ? '#dc2626' : '#065f46', fontFamily: 'var(--font-mono)' }}>
-                <span style={{ marginRight: '0.2rem' }}>৳</span>{totalDue.toLocaleString()} BDT
-              </div>
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '0.5rem' }}>
-                {totalDue === 0 ? "You are all caught up!" : "Please submit your pending payments."}
-              </p>
+          {/* Role-Aware Top Balance Card */}
+          {data.isExempt ? (
+            <div className={styles.kpiCard} style={{ borderLeft: "4px solid #065f46" }}>
+              <span className={styles.kpiLabel}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <ShieldCheck size={15} color="#065f46" /> Billing Status
+                </span>
+              </span>
+              <span className={styles.kpiValue} style={{ color: "#065f46", fontSize: "1.45rem" }}>
+                Fee-Exempt Staff Account
+              </span>
+              <span className={styles.kpiMeta}>
+                You do not owe enrollment or monthly membership fees. Use <strong>Expense Claims</strong> to submit reimbursements.
+              </span>
             </div>
-          </div>
-
-          <div className={styles.grid}>
-            {/* Left Column: Dues & Payment Form */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
-              <div className={`glass-panel ${styles.card}`}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1rem' }}>
-                  <div style={{ padding: '1rem', background: 'var(--bg-secondary, #ffffff)', border: '1px solid var(--border-subtle, #dfd7cc)', borderRadius: '8px', borderLeft: `4px solid ${hasEnrollment ? '#16a34a' : hasPendingEnrollment ? '#9c6f18' : '#dc2626'}` }}>
-                    <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>Enrollment Fee (One-Time)</div>
-                    <div style={{ fontSize: '1.2rem', fontWeight: 'bold', color: hasEnrollment ? '#065f46' : hasPendingEnrollment ? '#9c6f18' : '#dc2626' }}>
-                      {hasEnrollment ? 'Paid' : hasPendingEnrollment ? 'Verification Pending' : 'Due (1,000 BDT)'}
-                    </div>
-                  </div>
-                  <div style={{ padding: '1rem', background: 'var(--bg-secondary, #ffffff)', border: '1px solid var(--border-subtle, #dfd7cc)', borderRadius: '8px', borderLeft: `4px solid ${hasCurrentMonth ? '#16a34a' : hasPendingCurrentMonth ? '#9c6f18' : '#dc2626'}` }}>
-                    <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>Monthly Fee ({currentMonthStr})</div>
-                    <div style={{ fontSize: '1.2rem', fontWeight: 'bold', color: hasCurrentMonth ? '#065f46' : hasPendingCurrentMonth ? '#9c6f18' : '#dc2626' }}>
-                      {hasCurrentMonth ? 'Paid' : hasPendingCurrentMonth ? 'Verification Pending' : 'Due (1,000 BDT)'}
-                    </div>
-                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>Due by 5th of every month</div>
-                  </div>
-                </div>
+          ) : (
+            <div className={styles.kpiGrid}>
+              <div className={styles.kpiCard} style={{ borderLeft: `4px solid ${data.totalDueBdt > 0 ? "#dc2626" : "#065f46"}` }}>
+                <span className={styles.kpiLabel}>Total Outstanding Due</span>
+                <span className={styles.kpiValue} style={{ color: data.totalDueBdt > 0 ? "#b91c1c" : "#065f46" }}>
+                  {formatBdt(data.totalDueBdt)}
+                </span>
+                <span className={styles.kpiMeta}>
+                  {data.totalDueBdt === 0 ? "You are completely caught up!" : `${data.unpaidInvoices.length} open invoice(s)`}
+                </span>
               </div>
 
-              <div className={`glass-panel ${styles.card}`}>
-                <h3 style={{ fontSize: '1.1rem', marginBottom: '1rem' }}>Submit Payment for Verification</h3>
-                <form onSubmit={handlePaymentSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>Payment Type</label>
-                    <select value={paymentType} onChange={e => setPaymentType(e.target.value)} className={styles.input} style={{ appearance: 'auto', padding: '0.5rem', width: '100%' }}>
-                      <option value="enrollment">Enrollment (1000 BDT)</option>
-                      <option value="monthly">Monthly (1000 BDT)</option>
-                    </select>
-                  </div>
-                  {paymentType === "monthly" && (
-                    <div>
-                      <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>For Month</label>
-                      <input type="month" required value={paymentMonth} onChange={e => setPaymentMonth(e.target.value)} className={styles.input} style={{ padding: '0.5rem', width: '100%' }} />
-                    </div>
-                  )}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>Method</label>
-                    <select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)} className={styles.input} style={{ appearance: 'auto', padding: '0.5rem', width: '100%' }}>
-                      <option value="bKash">bKash (Send to 01902821018)</option>
-                      <option value="Cash">Cash to Admin</option>
-                    </select>
-                  </div>
-                  {paymentMethod === "bKash" && (
-                    <div>
-                      <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.3rem' }}>Transaction ID (Required for bKash)</label>
-                      <input type="text" required value={paymentTxn} onChange={e => setPaymentTxn(e.target.value)} className={styles.input} placeholder="e.g. 9X2B..." style={{ padding: '0.5rem', width: '100%' }} />
-                    </div>
-                  )}
-                  <button type="submit" disabled={submittingPayment} className={styles.submitBtn} style={{ padding: '0.8rem 1rem', marginTop: '0.5rem' }}>
-                    {submittingPayment ? "Submitting..." : "Submit for Verification"}
+              <div className={styles.kpiCard} style={{ borderLeft: "4px solid #e2136f" }}>
+                <span className={styles.kpiLabel}>bKash Send Money</span>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", marginTop: 2 }}>
+                  <span style={{ fontFamily: "var(--font-mono)", fontWeight: 800, fontSize: "1.35rem", color: "#27211d" }}>
+                    {data.bkashNumber}
+                  </span>
+                  <button type="button" className={styles.secondaryBtn} style={{ padding: "0.3rem 0.65rem", fontSize: "0.76rem" }} onClick={handleCopyBkash}>
+                    {copiedBkash ? <Check size={13} color="#065f46" /> : <Copy size={13} />}
+                    {copiedBkash ? "Copied" : "Copy"}
                   </button>
-                </form>
+                </div>
+                <span className={styles.kpiMeta}>Paste your bKash Txn ID below after sending</span>
               </div>
             </div>
+          )}
 
-            {/* Right Column: Payment History */}
-            <div className={`glass-panel ${styles.card}`}>
-              <h2 style={{ fontSize: '1.4rem', marginBottom: '1rem' }}>Payment History</h2>
-              
-              {payments.length === 0 ? (
-                <p style={{ color: 'var(--text-secondary)', marginTop: '1rem' }}>No payment records found.</p>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: "1rem" }}>
+            {/* Left: Pay Unpaid Invoices */}
+            {!data.isExempt && (
+              <div className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <h2 className={styles.cardTitle}>Submit Payment</h2>
+                </div>
+                {data.unpaidInvoices.length === 0 ? (
+                  <div className={styles.emptyState}>
+                    No unpaid fees right now. Thank you for staying current!
+                  </div>
+                ) : (
+                  <form onSubmit={handleSubmitPayment} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                      <span className={styles.label}>Select Invoices to Pay</span>
+                      {data.unpaidInvoices.map((inv) => {
+                        const bal = Math.max(0, Number(inv.amount_due_bdt) - Number(inv.amount_paid_bdt));
+                        const checked = selectedInvoiceIds.includes(inv.id);
+                        return (
+                          <label
+                            key={inv.id}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              padding: "0.7rem 0.85rem",
+                              borderRadius: 10,
+                              border: `1px solid ${checked ? "#84243a" : "#dfd7cc"}`,
+                              background: checked ? "#fdf2f4" : "#ffffff",
+                              cursor: "pointer",
+                            }}
+                          >
+                            <span style={{ display: "flex", alignItems: "center", gap: "0.55rem" }}>
+                              <input type="checkbox" checked={checked} onChange={() => toggleInv(inv.id)} />
+                              <span>
+                                <strong style={{ display: "block", fontSize: "0.86rem" }}>{inv.title}</strong>
+                                <span style={{ fontSize: "0.74rem", color: "#6f665e" }}>
+                                  {inv.billing_month ? formatMonthShort(inv.billing_month) : "One-Time"}
+                                </span>
+                              </span>
+                            </span>
+                            <strong style={{ fontFamily: "var(--font-mono)", color: "#84243a" }}>{formatBdt(bal)}</strong>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    <div className={styles.fieldGrid2}>
+                      <div>
+                        <label className={styles.label}>Method</label>
+                        <select className={styles.select} value={payMethod} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}>
+                          <option value="bKash">bKash ({data.bkashNumber})</option>
+                          <option value="Cash">Cash to Lab</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className={styles.label}>Total Selected</label>
+                        <input readOnly className={styles.input} style={{ fontFamily: "var(--font-mono)", fontWeight: 800, background: "#faf8f4" }} value={formatBdt(selectedTotal)} />
+                      </div>
+                    </div>
+
+                    {payMethod === "bKash" && (
+                      <div>
+                        <label className={styles.label}>bKash Transaction ID *</label>
+                        <input
+                          required
+                          className={styles.input}
+                          placeholder="e.g. BL9X2K..."
+                          value={txnRef}
+                          onChange={(e) => setTxnRef(e.target.value)}
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <label className={styles.label}>Note (Optional)</label>
+                      <input
+                        className={styles.input}
+                        placeholder="Optional message for verification..."
+                        value={payNotes}
+                        onChange={(e) => setPayNotes(e.target.value)}
+                      />
+                    </div>
+
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "0.55rem",
+                        padding: "0.65rem 0.85rem",
+                        borderRadius: 10,
+                        border: "1px dashed #c8bca9",
+                        background: "#faf8f4",
+                        cursor: "pointer",
+                        fontSize: "0.82rem",
+                        color: "#5a524b",
+                      }}
+                    >
+                      {payReceiptUrl ? (
+                        <>
+                          <CheckCircle2 size={15} color="#065f46" />
+                          <span style={{ color: "#065f46", fontWeight: 700 }}>Screenshot attached</span>
+                        </>
+                      ) : (
+                        <>
+                          <Upload size={15} />
+                          <span>Optional: upload bKash confirmation screenshot</span>
+                        </>
+                      )}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        style={{ display: "none" }}
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          try {
+                            setPayReceiptUrl(await compressReceiptFile(f));
+                          } catch (err: any) {
+                            setError(err?.message || "Invalid image");
+                          }
+                        }}
+                      />
+                    </label>
+
+                    <button type="submit" className={styles.primaryBtn} disabled={submittingPay || selectedInvoiceIds.length === 0}>
+                      {submittingPay ? "Submitting..." : `Submit ${formatBdt(selectedTotal)} for Verification`}
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {/* Right: Verified Receipts & Pending Submissions */}
+            <div className={styles.card}>
+              <div className={styles.cardHeader}>
+                <h2 className={styles.cardTitle}>Payment History &amp; Receipts</h2>
+              </div>
+
+              {data.submissions.filter((s) => s.status !== "verified").length > 0 && (
+                <div style={{ marginBottom: "1rem", display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                  <div className={styles.label}>Submitted Requests</div>
+                  {data.submissions.filter((s) => s.status !== "verified").map((s) => (
+                    <div key={s.id} style={{ border: "1px solid #e5ded5", borderRadius: 10, padding: "0.65rem 0.85rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+                      <div>
+                        <strong style={{ fontSize: "0.85rem" }}>{s.method} • {formatBdt(s.amount_bdt)}</strong>
+                        <div style={{ fontSize: "0.75rem", color: "#6f665e" }}>
+                          {new Date(s.created_at).toLocaleDateString()} • Ref: {s.txn_ref || "N/A"}
+                          {s.review_note ? ` • ${s.review_note}` : ""}
+                        </div>
+                      </div>
+                      <span className={`${styles.badge} ${s.status === "pending" ? styles.badgeGold : styles.badgeRed}`}>
+                        {s.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {data.verifiedPayments.length === 0 ? (
+                <div className={styles.emptyState}>No verified payment receipts yet.</div>
               ) : (
-                <div style={{ overflowX: 'auto', marginTop: '1rem' }}>
-                  <table className={styles.historyTable}>
+                <div className={styles.tableWrap}>
+                  <table className={styles.table}>
                     <thead>
                       <tr>
                         <th>Date</th>
-                        <th>Type</th>
-                        <th>Method/Txn</th>
-                        <th>Status</th>
+                        <th>Description</th>
+                        <th style={{ textAlign: "right" }}>Amount</th>
+                        <th>Receipt</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {payments.map(payment => (
-                        <tr key={payment.id}>
-                          <td>{new Date(payment.date).toLocaleDateString()}</td>
-                          <td style={{ fontWeight: '600', textTransform: 'capitalize' }}>
-                            {payment.type} {payment.month ? `(${payment.month})` : ''}
+                      {data.verifiedPayments.map((vp) => (
+                        <tr key={vp.id}>
+                          <td>{new Date(vp.txn_date).toLocaleDateString()}</td>
+                          <td>
+                            <strong>{vp.title}</strong>
+                            <div style={{ fontSize: "0.74rem", color: "#6f665e" }}>{vp.method} • {vp.receipt_no}</div>
+                          </td>
+                          <td style={{ textAlign: "right", fontFamily: "var(--font-mono)", fontWeight: 800, color: "#065f46" }}>
+                            {formatBdt(vp.amount_bdt)}
                           </td>
                           <td>
-                            {payment.method}
-                            <br/>
-                            <span style={{ fontSize: '0.8rem', fontFamily: 'monospace', color: 'var(--text-secondary)' }}>
-                              {payment.txnId || 'N/A'}
-                            </span>
-                          </td>
-                          <td>
-                            <span className={`${styles.statusBadge} ${
-                              payment.status === 'verified' ? styles.statusApproved : 
-                              payment.status === 'rejected' ? styles.statusRejected : styles.statusPending
-                            }`}>
-                              {payment.status === 'pending_verification' ? 'pending' : payment.status}
-                            </span>
+                            <button type="button" className={styles.secondaryBtn} style={{ padding: "0.3rem 0.6rem", fontSize: "0.74rem" }} onClick={() => generatePaymentReceiptPDF(vp)}>
+                              <Download size={12} /> PDF
+                            </button>
                           </td>
                         </tr>
                       ))}
@@ -316,90 +472,69 @@ export default function FinancePage() {
           </div>
         </>
       ) : (
-        <div className={styles.grid}>
-          {/* Left Column: Submit Relational Expense Claim */}
-          <div className={`glass-panel ${styles.card}`}>
-            <h3 style={{ fontSize: "1.15rem", marginBottom: "0.35rem" }}>Submit Hardware / Competition Expense Claim</h3>
-            <p style={{ fontSize: "0.82rem", color: "var(--text-secondary)", marginBottom: "1.15rem" }}>
-              Every treasury expense links directly to a Budget Pool, Competition, or Lab Inventory item.
-            </p>
-            <form onSubmit={handleClaimSubmit} style={{ display: "flex", flexDirection: "column", gap: "0.95rem" }}>
+        /* Expense Claims Tab — Comfortable 2-column layout (no cramped 3-line selects!) */
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", gap: "1rem" }}>
+          <div className={styles.card}>
+            <div className={styles.cardHeader}>
               <div>
-                <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-secondary)", marginBottom: "0.3rem" }}>
-                  Expense / Requisition Title
-                </label>
+                <h2 className={styles.cardTitle}>Submit Expense Claim</h2>
+                <p className={styles.subtitle} style={{ marginTop: 2 }}>
+                  Request reimbursement for approved lab hardware, sensors, or competition costs.
+                </p>
+              </div>
+            </div>
+            <form onSubmit={handleSubmitClaim} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+              <div>
+                <label className={styles.label}>Expense / Purchase Title *</label>
                 <input
-                  type="text"
                   required
-                  placeholder="e.g. 3x N20 Micro Gear Motors + LiPo Battery Charger"
+                  className={styles.input}
+                  placeholder="e.g. 3x N20 Micro Gear Motors + LiPo Charger"
                   value={claimTitle}
                   onChange={(e) => setClaimTitle(e.target.value)}
-                  className={styles.input}
-                  style={{ padding: "0.55rem", width: "100%" }}
                 />
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-secondary)", marginBottom: "0.3rem" }}>
-                    Budget Line Category
-                  </label>
-                  <select
-                    value={claimCategory}
-                    onChange={(e) => setClaimCategory(e.target.value as BudgetLineCategory)}
-                    className={styles.input}
-                    style={{ padding: "0.55rem", width: "100%" }}
-                  >
-                    {BUDGET_LINE_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>{cat}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-secondary)", marginBottom: "0.3rem" }}>
-                    Total Amount (BDT)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    placeholder="e.g. 1450"
-                    value={claimAmount}
-                    onChange={(e) => setClaimAmount(e.target.value)}
-                    className={styles.input}
-                    style={{ padding: "0.55rem", width: "100%", fontFamily: "var(--font-mono)" }}
-                  />
-                </div>
-              </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
+              <div className={styles.fieldGrid2}>
                 <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-secondary)", marginBottom: "0.3rem" }}>
-                    Linked Competition (Optional)
-                  </label>
-                  <select
-                    value={claimCompId}
-                    onChange={(e) => setClaimCompId(e.target.value)}
-                    className={styles.input}
-                    style={{ padding: "0.55rem", width: "100%" }}
-                  >
-                    <option value="">None / General Lab</option>
-                    {competitions.map(c => (
+                  <label className={styles.label}>Expense Category *</label>
+                  <select className={styles.select} value={claimCatId} onChange={(e) => setClaimCatId(e.target.value)}>
+                    {(data?.claimableCategories || []).map((c) => (
                       <option key={c.id} value={c.id}>{c.name}</option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-secondary)", marginBottom: "0.3rem" }}>
-                    Linked Lab Part (Optional)
-                  </label>
-                  <select
-                    value={claimInventoryId}
-                    onChange={(e) => setClaimInventoryId(e.target.value)}
+                  <label className={styles.label}>Total Amount (BDT) *</label>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    step="0.01"
                     className={styles.input}
-                    style={{ padding: "0.55rem", width: "100%" }}
-                  >
+                    style={{ fontFamily: "var(--font-mono)", fontWeight: 700 }}
+                    placeholder="e.g. 1450"
+                    value={claimAmount}
+                    onChange={(e) => setClaimAmount(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className={styles.fieldGrid2}>
+                <div>
+                  <label className={styles.label}>Linked Competition (Optional)</label>
+                  <select className={styles.select} value={claimCompId} onChange={(e) => setClaimCompId(e.target.value)}>
+                    <option value="">General Lab</option>
+                    {competitions.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={styles.label}>Linked Lab Part (Optional)</label>
+                  <select className={styles.select} value={claimInvId} onChange={(e) => setClaimInvId(e.target.value)}>
                     <option value="">New Part / Not in Store</option>
-                    {inventoryItems.map(i => (
+                    {inventoryItems.map((i) => (
                       <option key={i.id} value={i.id}>{i.name}</option>
                     ))}
                   </select>
@@ -407,100 +542,113 @@ export default function FinancePage() {
               </div>
 
               <div>
-                <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-secondary)", marginBottom: "0.3rem" }}>
-                  Receipt Link / Invoice or bKash Reference
-                </label>
+                <label className={styles.label}>Invoice / Vendor Reference (Optional)</label>
                 <input
-                  type="text"
-                  placeholder="Google Drive invoice link or vendor memo number..."
+                  className={styles.input}
+                  placeholder="Shop memo number or link"
                   value={claimReceiptRef}
                   onChange={(e) => setClaimReceiptRef(e.target.value)}
-                  className={styles.input}
-                  style={{ padding: "0.55rem", width: "100%" }}
                 />
               </div>
 
               <div>
-                <label style={{ display: "block", fontSize: "0.8rem", color: "var(--text-secondary)", marginBottom: "0.3rem" }}>
-                  Engineering Notes / Breakdown
-                </label>
-                <input
-                  type="text"
-                  placeholder="Unit breakdown and supplier details..."
+                <label className={styles.label}>Notes / Unit Breakdown</label>
+                <textarea
+                  className={styles.textarea}
+                  placeholder="Supplier name, item breakdown..."
                   value={claimNotes}
                   onChange={(e) => setClaimNotes(e.target.value)}
-                  className={styles.input}
-                  style={{ padding: "0.55rem", width: "100%" }}
                 />
               </div>
 
-              <button type="submit" disabled={submittingClaim} className={styles.submitBtn} style={{ padding: "0.8rem 1rem", marginTop: "0.35rem" }}>
-                {submittingClaim ? "Submitting Claim..." : "Submit Expense Requisition"}
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "0.55rem",
+                  padding: "0.65rem 0.85rem",
+                  borderRadius: 10,
+                  border: "1px dashed #c8bca9",
+                  background: "#faf8f4",
+                  cursor: "pointer",
+                  fontSize: "0.82rem",
+                  color: "#5a524b",
+                }}
+              >
+                {claimReceiptData ? (
+                  <>
+                    <CheckCircle2 size={15} color="#065f46" />
+                    <span style={{ color: "#065f46", fontWeight: 700 }}>Receipt photo attached</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload size={15} />
+                    <span>Upload receipt / cash memo photo</span>
+                  </>
+                )}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  style={{ display: "none" }}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    try {
+                      setClaimReceiptData(await compressReceiptFile(f));
+                    } catch (err: any) {
+                      setError(err?.message || "Invalid image");
+                    }
+                  }}
+                />
+              </label>
+
+              <button type="submit" className={styles.primaryBtn} disabled={submittingClaim}>
+                {submittingClaim ? "Submitting..." : "Submit Expense Claim"}
               </button>
             </form>
           </div>
 
-          {/* Right Column: My Expense Claims Status */}
-          <div className={`glass-panel ${styles.card}`}>
-            <h2 style={{ fontSize: "1.35rem", marginBottom: "1rem" }}>My Expense &amp; Requisition Claims</h2>
-            {myExpenses.length === 0 ? (
-              <p style={{ color: "var(--text-secondary)", marginTop: "1rem" }}>
-                You have not submitted any hardware or competition expense claims yet.
-              </p>
+          <div className={styles.card}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.cardTitle}>My Submitted Claims</h2>
+            </div>
+            {(data?.claims || []).length === 0 ? (
+              <div className={styles.emptyState}>You have not submitted any expense claims yet.</div>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-                {myExpenses.map((exp) => (
-                  <div
-                    key={exp.id}
-                    style={{
-                      padding: "0.95rem 1.15rem",
-                      borderRadius: "10px",
-                      background: "var(--bg-primary, #ffffff)",
-                      border: "1px solid var(--border-subtle, #dfd7cc)",
-                      boxShadow: "0 2px 6px rgba(0, 0, 0, 0.03)",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "flex-start",
-                      gap: "0.75rem",
-                    }}
-                  >
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+                {(data?.claims || []).map((cl) => (
+                  <div key={cl.id} style={{ border: "1px solid #e5ded5", borderRadius: 12, padding: "0.85rem 1rem", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.75rem" }}>
                     <div>
-                      <div style={{ fontWeight: 700, color: "#27211d", fontSize: "0.95rem" }}>{exp.title}</div>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem", marginTop: "0.35rem", fontSize: "0.75rem", color: "#6f665e" }}>
-                        <span>{exp.category}</span>
-                        {exp.competitionName && (
-                          <span style={{ color: "#9c6f18", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
-                            <Trophy size={11} /> {exp.competitionName}
-                          </span>
-                        )}
-                        {exp.inventoryItemName && (
-                          <span style={{ color: "#0284c7", display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
-                            <Cpu size={11} /> {exp.inventoryItemName}
-                          </span>
-                        )}
+                      <strong style={{ fontSize: "0.9rem" }}>{cl.title}</strong>
+                      <div style={{ fontSize: "0.76rem", color: "#6f665e", marginTop: 2 }}>
+                        {cl.category_name} • {new Date(cl.created_at).toLocaleDateString()}
                       </div>
-                      {exp.notes && (
-                        <div style={{ fontSize: "0.76rem", color: "#64748B", marginTop: "0.25rem" }}>
-                          {exp.notes}
+                      {cl.review_note && (
+                        <div style={{ fontSize: "0.76rem", color: "#5a524b", marginTop: 3 }}>
+                          Admin note: {cl.review_note}
                         </div>
+                      )}
+                      {cl.receipt_signed_url && (
+                        <button type="button" className={styles.secondaryBtn} style={{ marginTop: 6, padding: "0.22rem 0.52rem", fontSize: "0.72rem" }} onClick={() => setReceiptView({ url: cl.receipt_signed_url!, title: cl.title })}>
+                          View Receipt
+                        </button>
                       )}
                     </div>
                     <div style={{ textAlign: "right", flexShrink: 0 }}>
-                      <div style={{ fontFamily: "var(--font-mono)", fontWeight: 800, color: "#9c6f18", fontSize: "1rem" }}>
-                        <span style={{ marginRight: '0.2rem' }}>৳</span>{Number(exp.amount || 0).toLocaleString()}
+                      <div style={{ fontFamily: "var(--font-mono)", fontWeight: 800, color: "#84243a" }}>
+                        {formatBdt(cl.amount_bdt)}
                       </div>
                       <span
-                        className={`${styles.statusBadge} ${
-                          exp.status === "approved"
-                            ? styles.statusApproved
-                            : exp.status === "rejected"
-                            ? styles.statusRejected
-                            : styles.statusPending
+                        className={`${styles.badge} ${
+                          cl.status === "approved"
+                            ? styles.badgeGreen
+                            : cl.status === "rejected"
+                            ? styles.badgeRed
+                            : styles.badgeGold
                         }`}
-                        style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", marginTop: "0.3rem" }}
+                        style={{ marginTop: 4 }}
                       >
-                        {exp.status === "approved" ? <CheckCircle2 size={11} /> : <Clock size={11} />}
-                        {exp.status}
+                        {cl.status}
                       </span>
                     </div>
                   </div>
@@ -510,6 +658,20 @@ export default function FinancePage() {
           </div>
         </div>
       )}
+
+      <ReceiptLightbox
+        url={receiptView?.url || null}
+        title={receiptView?.title}
+        onClose={() => setReceiptView(null)}
+      />
     </div>
+  );
+}
+
+export default function FinancePage() {
+  return (
+    <Suspense fallback={<div className={styles.emptyState}>Loading My Fees &amp; Claims...</div>}>
+      <MemberFinanceContent />
+    </Suspense>
   );
 }

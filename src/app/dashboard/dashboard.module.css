@@ -16,6 +16,26 @@
   max-width: 100vw;
   background: #f7f5f1;
   color: var(--text-primary, #27211d);
+  scrollbar-width: thin;
+  scrollbar-color: #d6c8b6 #f4f1eb;
+}
+
+.dashboardContainer ::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.dashboardContainer ::-webkit-scrollbar-track {
+  background: #f4f1eb;
+}
+
+.dashboardContainer ::-webkit-scrollbar-thumb {
+  background: #d6c8b6;
+  border-radius: 999px;
+}
+
+.dashboardContainer ::-webkit-scrollbar-thumb:hover {
+  background: #9c6f18;
 }
 
 .dashboardContainer table {
@@ -370,10 +390,12 @@
 .userInfo {
   margin-top: auto;
   padding-top: 0.9rem;
+  padding-bottom: 0.75rem;
   border-top: 1px solid var(--border-subtle, #dfd7cc);
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
+  flex-shrink: 0;
 }
 
 .userEmail {

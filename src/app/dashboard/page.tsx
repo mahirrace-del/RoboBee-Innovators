@@ -37,6 +37,7 @@ import {
   ScheduledClassSession,
   calculateScheduleProgression,
 } from "@/lib/scheduleAttendance";
+import { treasuryFetch } from "@/lib/treasuryClient";
 
 export default function DashboardOverview() {
   const { user, role, userData } = useAuth();
@@ -61,6 +62,12 @@ export default function DashboardOverview() {
   const [competitions, setCompetitions] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [expenses, setExpenses] = useState<any[]>([]);
+  const [treasuryOverview, setTreasuryOverview] = useState<{
+    netBalanceBdt: number;
+    pendingApprovals: number;
+    unpaidDuesCount: number;
+  } | null>(null);
+  const [userNameByEmail, setUserNameByEmail] = useState<Record<string, string>>({});
   const [sessions, setSessions] = useState<ScheduledClassSession[]>([]);
   const [attendanceCount, setAttendanceCount] = useState(0);
   const [notifications, setNotifications] = useState<any[]>([]);
@@ -135,23 +142,60 @@ export default function DashboardOverview() {
       () => {}
     );
 
-    // 6. Payments
-    const unsubPayments = onSnapshot(
-      collection(db, "payments"),
-      (snap) => {
-        setPayments(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      },
-      () => {}
-    );
+    // 6. Treasury Overview (Supabase primary for Admins, Firestore fallback if unavailable)
+    let cancelled = false;
+    if (isAdmin) {
+      treasuryFetch("/api/treasury/overview")
+        .then((res) => {
+          if (!cancelled && res?.summary) {
+            setTreasuryOverview({
+              netBalanceBdt: Number(res.summary.netBalanceBdt || 0),
+              pendingApprovals: Number(res.summary.totalPendingApprovals || 0),
+              unpaidDuesCount: Number(res.summary.unpaidDuesCount || 0),
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
+    const unsubUsers = isAdmin
+      ? onSnapshot(
+          collection(db, "users"),
+          (snap) => {
+            const map: Record<string, string> = {};
+            snap.docs.forEach((d) => {
+              const u = d.data();
+              if (u.email && u.name) {
+                map[String(u.email).toLowerCase().trim()] = String(u.name).trim();
+              }
+            });
+            setUserNameByEmail(map);
+          },
+          () => {}
+        )
+      : () => {};
+
+    // Legacy Firestore listeners gated strictly by admin (matches hardened firestore.rules)
+    const unsubPayments = isAdmin
+      ? onSnapshot(
+          collection(db, "payments"),
+          (snap) => {
+            setPayments(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+          },
+          () => {}
+        )
+      : () => {};
 
     // 7. Treasury Expenses
-    const unsubExpenses = onSnapshot(
-      collection(db, "treasury_expenses"),
-      (snap) => {
-        setExpenses(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      },
-      () => {}
-    );
+    const unsubExpenses = isAdmin
+      ? onSnapshot(
+          collection(db, "treasury_expenses"),
+          (snap) => {
+            setExpenses(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+          },
+          () => {}
+        )
+      : () => {};
 
     // 8. Class Sessions
     const unsubSessions = onSnapshot(
@@ -190,17 +234,19 @@ export default function DashboardOverview() {
     );
 
     return () => {
+      cancelled = true;
       unsubLab();
       unsubTasks();
       unsubCheckouts();
       unsubInventory();
       unsubComps();
+      unsubUsers();
       unsubPayments();
       unsubExpenses();
       unsubSessions();
       unsubAttendance();
     };
-  }, [user]);
+  }, [user, isAdmin]);
 
   // Derived Member Data
   const myTasks = useMemo(
@@ -312,10 +358,13 @@ export default function DashboardOverview() {
       .reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
   }, [expenses]);
 
-  const netTreasuryBalance = verifiedIncome - approvedOutflow;
-  const pendingFinanceApprovals =
-    payments.filter((p) => p.status === "pending_verification").length +
-    expenses.filter((e) => e.status === "pending" || e.status === "pending_approval").length;
+  const netTreasuryBalance = treasuryOverview
+    ? treasuryOverview.netBalanceBdt
+    : verifiedIncome - approvedOutflow;
+  const pendingFinanceApprovals = treasuryOverview
+    ? treasuryOverview.pendingApprovals
+    : payments.filter((p) => p.status === "pending_verification").length +
+      expenses.filter((e) => e.status === "pending" || e.status === "pending_approval").length;
 
   // Unified Real-Time Activity Stream (Admin)
   const activityStream = useMemo(() => {
@@ -342,13 +391,20 @@ export default function DashboardOverview() {
     });
 
     allTasks.slice(0, 4).forEach((t) => {
+      const assignedLabels =
+        t.assignedTo === "GENERAL"
+          ? "All Members"
+          : String(t.assignedTo || "")
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .map((em) => userNameByEmail[em.toLowerCase()] || em)
+              .join(", ");
       events.push({
         id: `tsk_${t.id}`,
         type: "task",
         title: `Task: ${t.title}`,
-        subtitle: `Assigned to ${
-          t.assignedTo === "GENERAL" ? "All Members" : t.assignedTo
-        }${t.competitionName ? ` • ${t.competitionName}` : ""}`,
+        subtitle: `Assigned to ${assignedLabels}${t.competitionName ? ` • ${t.competitionName}` : ""}`,
         tag: t.stage.toUpperCase().replace("_", " "),
         color: t.stage === "completed" ? "#477455" : "#70263a",
       });
@@ -366,7 +422,7 @@ export default function DashboardOverview() {
     });
 
     return events.slice(0, 8);
-  }, [allCheckouts, allTasks, payments]);
+  }, [allCheckouts, allTasks, payments, userNameByEmail]);
 
   // Dedication Score Calculation
   let score = attendanceCount * 10 + myCompletedTasksCount * 15;

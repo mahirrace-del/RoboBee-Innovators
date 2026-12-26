@@ -26,22 +26,22 @@ rules_version = '2';
 //    - public_competition_registrations/{id}: Applicant data, contact, competition link
 //
 // 2. User & Auth Collections:
-//    - users/{userId}: Name, email, role, phone, designation, bio, permissions
+//    - users/{userId}: Name, email, role, phone, designation, bio, permissions, accessPaused
 //
 // 3. Operational & Lab Collections:
-//    - notifications/{id}: Recipient email, title, message, read state, timestamp
+//    - notifications/{id}: Recipient email, userId (optional owner UID), title, message, read state, timestamp
 //    - inventory/{id}: Part name, SKU, category, quantity, unitCost, location
 //    - partRequests/{id}: Part name, quantity, requestedBy, estimatedCost, status
 //    - checkouts/{id}: Part ID, userId, checkedOutBy, quantity, status, dueDate
 //    - sessions/{id}: Date, title, attendance list, topics, mentor
 //    - classes/{id}: Title, curriculum level, schedule, instructor, active
-//    - finance/{id}: Transaction records, type, amount, date, category, status
-//    - payments/{id}: User ID, amount, method, trxId, month, status
+//    - finance/{id}: Club finance ledger (admin-only read/write)
+//    - payments/{id}: User ID, amount, method, trxId, month, status (admin or owning userId read; admin write)
 //    - tasks/{id}: Title, description, stage, priority, assignees, deadline
 //    - competition_participants/{id}: User ID, competitionId, segmentId, status
 //    - competition_subteams/{id}: Competition ID, teamName, members, focus
 //    - project_vault/{id}: Competition or project technical artifacts & schematics
-//    - treasury_expenses/{id}: Expense entries, category, amount, approval status
+//    - treasury_expenses/{id}: Expense entries, category, amount, submittedByUid, approval status (admin or submitter read; admin write)
 //    - recruitment/{id}: Join applications, resume/portfolio, status
 //    - curriculum_slide_decks/{id}: Slide decks, deck metadata, modules
 //    - curriculum_questions/{questionId}: Slide-anchored student Q&A (courseId, monthNumber, classId, classNumber, classTitle, slideNumber, slideTitle, question, studentUid, studentName, studentEmail, status, createdAt, mentorReply, solvedAt, solvedBy)
@@ -202,8 +202,9 @@ service cloud.firestore {
     // ==========================================================================
 
     // Users collection: Admins have full access; owners can read their profile,
-    // create only as 'pending' without privilege fields, update non-privileged
-    // profile fields, and delete only if their application was 'declined'.
+    // create only as 'pending' without privilege or accessPaused fields, update
+    // non-privileged profile fields (cannot clear accessPaused), and delete only
+    // if their application was 'declined'.
     match /users/{userId} {
       allow read: if isAdmin() || isOwner(userId);
       allow create: if isAdmin() || (
@@ -212,6 +213,7 @@ service cloud.firestore {
         !('permissions' in request.resource.data) &&
         !('rolePreset' in request.resource.data) &&
         !('isSuperAdmin' in request.resource.data) &&
+        !('accessPaused' in request.resource.data) &&
         (!('allowedCourses' in request.resource.data) || request.resource.data.allowedCourses.size() == 0) &&
         (!('unlockAllClasses' in request.resource.data) || request.resource.data.unlockAllClasses == false) &&
         (!('unlockedClassIds' in request.resource.data) || (request.resource.data.unlockedClassIds is list && request.resource.data.unlockedClassIds.size() == 0))
@@ -219,7 +221,7 @@ service cloud.firestore {
       allow update: if isAdmin() || (
         isOwner(userId) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'role', 'permissions', 'rolePreset', 'roleTitle', 'allowedCourses', 'unlockAllClasses', 'unlockedClassIds', 'memberCode', 'isSuperAdmin'
+          'role', 'permissions', 'rolePreset', 'roleTitle', 'allowedCourses', 'unlockAllClasses', 'unlockedClassIds', 'memberCode', 'isSuperAdmin', 'accessPaused'
         ])
       );
       allow delete: if isAdmin() || (isOwner(userId) && resource.data.role == 'declined');
@@ -229,20 +231,23 @@ service cloud.firestore {
     // 3. Notifications
     // ==========================================================================
 
-    // Notifications: User reads their personal notifications or GENERAL announcements
-    // Admins have full access; authenticated recipients can mark their own as read
+    // Notifications: User reads/updates their personal notifications (by email or
+    // stable userId, preserving access after email changes) or GENERAL announcements.
+    // Admins have full access.
     match /notifications/{id} {
       allow read: if isAdmin() || (
         isAuthenticated() && (
           resource.data.recipientEmail == request.auth.token.email ||
-          resource.data.recipientEmail == 'GENERAL'
+          resource.data.recipientEmail == 'GENERAL' ||
+          ('userId' in resource.data && resource.data.userId == request.auth.uid)
         )
       );
       allow create: if isAuthenticated();
       allow update: if isAdmin() || (
         isAuthenticated() && (
           resource.data.recipientEmail == request.auth.token.email ||
-          resource.data.recipientEmail == 'GENERAL'
+          resource.data.recipientEmail == 'GENERAL' ||
+          ('userId' in resource.data && resource.data.userId == request.auth.uid)
         )
       );
       allow delete: if isAdmin();
@@ -283,15 +288,15 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Lab Finance & Ledger
+    // Lab Finance & Ledger (Admin only)
     match /finance/{id} {
-      allow read: if isAuthenticated();
+      allow read: if isAdmin();
       allow write: if isAdmin();
     }
 
-    // Member Fee Payments & Invoices
+    // Member Fee Payments & Invoices (Admin or owning member only; writes via server API/admin)
     match /payments/{id} {
-      allow read: if isAuthenticated();
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
       allow write: if isAdmin();
     }
 
@@ -327,9 +332,9 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Treasury Expenses
+    // Treasury Expenses (Admin or submitting member only; writes via server API/admin)
     match /treasury_expenses/{id} {
-      allow read: if isAuthenticated();
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.submittedByUid == request.auth.uid);
       allow write: if isAdmin();
     }
 

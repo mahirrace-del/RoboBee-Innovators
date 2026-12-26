@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { createClient } from "@supabase/supabase-js";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://ywkwooknndzcywyrzlfh.supabase.co";
@@ -6,11 +7,34 @@ const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "eyJhbGciOi
 // Client-side / public Supabase client
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-// Server-side privileged client (for webhooks, Gemini background processing, and task ingestion)
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || supabaseAnonKey;
+// Server-side privileged client (for webhooks, treasury API routes, Gemini background processing, and task ingestion)
+const rawServiceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+export const hasSupabaseServiceRoleKey =
+  rawServiceRoleKey.length > 20 && rawServiceRoleKey !== supabaseAnonKey;
+
+const isServer = typeof window === "undefined";
+const geminiSecret = isServer ? (process.env.GEMINI_API_KEY || "").trim() : "";
+const serverTokenHeader =
+  isServer && !hasSupabaseServiceRoleKey && geminiSecret
+    ? crypto.createHash("sha256").update(`robobee-treasury-server-v1:${geminiSecret}`).digest("hex")
+    : "";
+
+export const hasServerTreasuryAccess =
+  hasSupabaseServiceRoleKey || Boolean(serverTokenHeader);
+
+const serviceRoleKey = hasSupabaseServiceRoleKey ? rawServiceRoleKey : supabaseAnonKey;
 export const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
   auth: {
     persistSession: false,
     autoRefreshToken: false,
   },
+  ...(serverTokenHeader
+    ? {
+        global: {
+          headers: {
+            "x-robobee-server-token": serverTokenHeader,
+          },
+        },
+      }
+    : {}),
 });

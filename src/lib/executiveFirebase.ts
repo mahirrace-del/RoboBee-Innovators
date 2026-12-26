@@ -295,18 +295,88 @@ export interface TreasuryEntryInput {
 }
 
 export async function opRecordTreasuryEntry(input: TreasuryEntryInput) {
+  const amount = Number(input.amount) || 0;
+  if (amount <= 0) {
+    throw new Error("Treasury entry amount must be greater than 0 BDT.");
+  }
+
+  // Primary path: unified Supabase PostgreSQL ledger
+  const { hasSupabaseServiceRoleKey, supabaseAdmin } = await import("@/lib/supabase");
+  if (hasSupabaseServiceRoleKey) {
+    const [accRes, catRes] = await Promise.all([
+      supabaseAdmin.from("treasury_accounts").select("id, slug, account_type").eq("is_active", true),
+      supabaseAdmin.from("treasury_categories").select("id, name, direction, slug").eq("is_active", true),
+    ]);
+    const account =
+      accRes.data?.find((a) => a.slug === "cash_hand") || accRes.data?.[0];
+    const category =
+      catRes.data?.find(
+        (c) => c.direction === input.type && c.name.toLowerCase() === input.category.trim().toLowerCase()
+      ) ||
+      catRes.data?.find(
+        (c) => c.direction === input.type && (c.slug === "other_income" || c.slug === "other_expenses")
+      ) ||
+      catRes.data?.find((c) => c.direction === input.type);
+
+    if (account) {
+      const { data: inserted, error } = await supabaseAdmin
+        .from("ledger_transactions")
+        .insert({
+          direction: input.type,
+          account_id: account.id,
+          category_id: category?.id || null,
+          amount_bdt: amount,
+          title: input.title.trim(),
+          txn_date: new Date().toISOString(),
+          method: "Cash",
+          competition_id: input.competitionId || null,
+          notes: (input.notes || "").trim() || null,
+          status: "posted",
+          created_by_uid: "robobee_ai_agent",
+          created_by_name: "RoboBee AI Operations Agent",
+          approved_by_uid: "robobee_ai_agent",
+          approved_by_name: "RoboBee AI Operations Agent",
+        })
+        .select("*")
+        .single();
+      if (!error && inserted) {
+        await supabaseAdmin.from("audit_logs").insert({
+          entity_type: "ledger",
+          entity_id: inserted.id,
+          action: "ai_copilot_entry_posted",
+          actor_uid: "robobee_ai_agent",
+          actor_name: "RoboBee AI Operations Agent",
+          after_json: inserted,
+        });
+        return {
+          id: inserted.id,
+          title: inserted.title,
+          type: input.type,
+          category: category?.name || input.category.trim(),
+          amount: Number(inserted.amount_bdt),
+          status: "posted",
+          receiptNo: inserted.receipt_no,
+        };
+      }
+    }
+  }
+
+  // Fallback path (legacy Firestore) — always include explicit status so KPIs count it
   await ensureAgentAdminAuth();
   const coll = collection(db, "treasury_expenses");
   const docData = {
     title: input.title.trim(),
     type: input.type,
     category: input.category.trim(),
-    amount: Number(input.amount) || 0,
-    competitionId: input.competitionId || "",
-    notes: (input.notes || "").trim(),
+    amount,
+    status: "approved",
+    competitionId: input.competitionId || null,
+    notes: (input.notes || "").trim() || null,
     date: new Date().toISOString(),
     createdAt: new Date(),
-    createdBy: "RoboBee AI Operations Agent",
+    submittedByUid: "robobee_ai_agent",
+    submittedByName: "RoboBee AI Operations Agent",
+    verifiedBy: "RoboBee AI Operations Agent",
   };
   const docRef = await addDoc(coll, docData);
   return { id: docRef.id, ...docData };

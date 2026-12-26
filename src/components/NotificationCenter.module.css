@@ -190,6 +190,21 @@
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
+  scrollbar-width: thin;
+  scrollbar-color: #d6c8b6 #f7f4ee;
+}
+
+.listContainer::-webkit-scrollbar {
+  width: 6px;
+}
+
+.listContainer::-webkit-scrollbar-track {
+  background: #f7f4ee;
+}
+
+.listContainer::-webkit-scrollbar-thumb {
+  background: #d6c8b6;
+  border-radius: 999px;
 }
 
 .notificationItem {

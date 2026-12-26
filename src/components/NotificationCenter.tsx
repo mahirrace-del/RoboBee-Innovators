@@ -29,6 +29,9 @@ import {
   UserCog,
   ShieldCheck,
   Smartphone,
+  Wallet,
+  Receipt,
+  AlertTriangle,
 } from "lucide-react";
 import styles from "./NotificationCenter.module.css";
 import {
@@ -252,7 +255,9 @@ export function NotificationCenter() {
             role === "admin" &&
             (data.type === "task_review" ||
               data.type === "recruitment_application" ||
-              data.type === "profile_change_request");
+              data.type === "profile_change_request" ||
+              data.type === "payment_submitted" ||
+              data.type === "expense_submitted");
 
           if (isTargetedToMe || isGeneral || isAdminView) {
             list.push({
@@ -518,6 +523,47 @@ export function NotificationCenter() {
             <ShieldCheck size={17} />
           </div>
         );
+      case "payment_submitted":
+      case "payment_verified":
+        return (
+          <div
+            className={styles.iconBox}
+            style={{ background: "rgba(16, 185, 129, 0.14)", color: "#065f46" }}
+          >
+            <Wallet size={17} />
+          </div>
+        );
+      case "payment_rejected":
+      case "fee_reminder":
+        return (
+          <div
+            className={styles.iconBox}
+            style={{ background: "rgba(217, 119, 6, 0.14)", color: "#b45309" }}
+          >
+            <AlertTriangle size={17} />
+          </div>
+        );
+      case "expense_submitted":
+      case "expense_approved":
+      case "expense_rejected":
+        return (
+          <div
+            className={styles.iconBox}
+            style={{ background: "rgba(132, 36, 58, 0.12)", color: "#84243a" }}
+          >
+            <Receipt size={17} />
+          </div>
+        );
+      case "access_updated":
+      case "membership_approved":
+        return (
+          <div
+            className={styles.iconBox}
+            style={{ background: "rgba(156, 111, 24, 0.14)", color: "#9c6f18" }}
+          >
+            <ShieldCheck size={17} />
+          </div>
+        );
       default:
         return (
           <div
@@ -550,6 +596,24 @@ export function NotificationCenter() {
         return "Profile Change";
       case "profile_change_reviewed":
         return "Profile Update";
+      case "payment_submitted":
+        return "Payment Submitted";
+      case "payment_verified":
+        return "Payment Verified";
+      case "payment_rejected":
+        return "Payment Declined";
+      case "fee_reminder":
+        return "Fee Reminder";
+      case "expense_submitted":
+        return "Expense Claim";
+      case "expense_approved":
+        return "Claim Approved";
+      case "expense_rejected":
+        return "Claim Declined";
+      case "access_updated":
+        return "Access Update";
+      case "membership_approved":
+        return "Membership";
       default:
         return "Notification";
     }
@@ -763,12 +827,25 @@ export function NotificationCenter() {
               <button
                 onClick={() => {
                   setIsOpen(false);
-                  router.push("/dashboard/tasks");
+                  const latest = displayedNotifications[0];
+                  router.push(latest?.link || (role === "admin" ? "/dashboard/members?tab=inbox" : "/dashboard/finance"));
                 }}
                 className={styles.footerLink}
                 style={{ background: "none", border: "none", cursor: "pointer", padding: 0 }}
               >
-                Sprint Board &rarr;
+                {displayedNotifications[0]?.type?.startsWith("payment") ||
+                displayedNotifications[0]?.type?.startsWith("expense") ||
+                displayedNotifications[0]?.type === "fee_reminder"
+                  ? role === "admin"
+                    ? "Treasury & Ledger →"
+                    : "My Fees & Claims →"
+                  : displayedNotifications[0]?.type === "recruitment_application" ||
+                    displayedNotifications[0]?.type === "profile_change_request" ||
+                    displayedNotifications[0]?.type === "access_updated"
+                  ? role === "admin"
+                    ? "Members & Access →"
+                    : "Classes →"
+                  : "Sprint Board →"}
               </button>
 
               {allNotifications.some((n) => n.read) && (
@@ -823,9 +900,17 @@ export function NotificationCenter() {
                     <span>
                       {toast.type === "recruitment_application"
                         ? "Review Application"
+                        : toast.type === "profile_change_request"
+                        ? "Review Profile"
+                        : toast.type === "payment_submitted" || toast.type === "expense_submitted"
+                        ? "Review in Treasury"
+                        : toast.type === "payment_verified" || toast.type === "payment_rejected" || toast.type === "fee_reminder" || toast.type === "expense_approved" || toast.type === "expense_rejected"
+                        ? "Open My Fees"
+                        : toast.type === "access_updated"
+                        ? "Open Classes"
                         : toast.type === "schedule_alert"
                         ? "View Schedule"
-                        : "View Task"}
+                        : "Open Update"}
                     </span>
                     <ExternalLink size={12} />
                   </button>
