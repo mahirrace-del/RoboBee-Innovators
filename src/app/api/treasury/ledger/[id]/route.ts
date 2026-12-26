@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import {
   assertSupabaseServiceRole,
+  isFounderIdentity,
   logAudit,
   requireAdminOrPerm,
   TreasuryConfigError,
@@ -26,6 +27,10 @@ export async function PATCH(
       .single();
 
     if (fetchErr || !existing) {
+      return NextResponse.json({ ok: false, error: "Transaction not found." }, { status: 404 });
+    }
+
+    if (existing.is_founder_confidential && !isFounderIdentity(caller.email, caller.uid)) {
       return NextResponse.json({ ok: false, error: "Transaction not found." }, { status: 404 });
     }
 
@@ -69,6 +74,48 @@ export async function PATCH(
           .eq("status", "paid");
       }
 
+      // Revert linked Founder Vault entry & loan balance if voided by Founder
+      if (existing.is_founder_confidential && existing.founder_entry_id) {
+        const { data: fvEntry } = await supabaseAdmin
+          .from("founder_vault_entries")
+          .select("*")
+          .eq("id", existing.founder_entry_id)
+          .maybeSingle();
+        if (fvEntry && fvEntry.status === "posted") {
+          await supabaseAdmin
+            .from("founder_vault_entries")
+            .update({ status: "voided", void_reason: voidReason, voided_at: new Date().toISOString() })
+            .eq("id", fvEntry.id);
+          if (fvEntry.loan_id) {
+            const { data: loan } = await supabaseAdmin
+              .from("founder_loans")
+              .select("*")
+              .eq("id", fvEntry.loan_id)
+              .maybeSingle();
+            if (loan) {
+              if (fvEntry.entry_type === "loan_to_founder" || fvEntry.entry_type === "loan_from_founder") {
+                await supabaseAdmin
+                  .from("founder_loans")
+                  .update({ status: "voided", remaining_bdt: 0, updated_at: new Date().toISOString() })
+                  .eq("id", loan.id);
+              } else {
+                const newRepaid = Math.max(0, Number(loan.repaid_bdt || 0) - Number(fvEntry.amount_bdt || 0));
+                const newRemaining = Math.max(0, Number(loan.principal_bdt || 0) - newRepaid);
+                await supabaseAdmin
+                  .from("founder_loans")
+                  .update({
+                    repaid_bdt: newRepaid,
+                    remaining_bdt: newRemaining,
+                    status: newRepaid <= 0 ? "open" : newRemaining <= 0 ? "settled" : "partial",
+                    updated_at: new Date().toISOString(),
+                  })
+                  .eq("id", loan.id);
+              }
+            }
+          }
+        }
+      }
+
       await logAudit({
         entityType: "ledger",
         entityId: id,
@@ -79,6 +126,7 @@ export async function PATCH(
         beforeJson: existing,
         afterJson: updated,
         reason: voidReason,
+        isFounderConfidential: Boolean(existing.is_founder_confidential),
       });
 
       return NextResponse.json({ ok: true, transaction: updated });

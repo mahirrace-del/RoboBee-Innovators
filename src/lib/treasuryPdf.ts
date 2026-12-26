@@ -3,6 +3,13 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import type { LedgerTransaction, TreasuryAccount } from "@/lib/treasuryTypes";
+import {
+  EXPENSE_CATEGORY_LABELS,
+  type CompetitionContribution,
+  type CompetitionExpense,
+  type CompetitionLedger,
+  type CompetitionSettlement,
+} from "@/lib/competitionTypes";
 
 const MAROON: [number, number, number] = [107, 15, 36];
 const GOLD: [number, number, number] = [156, 111, 24];
@@ -98,10 +105,14 @@ export function generateMonthlyStatementPDF(params: {
   periodLabel: string;
   accounts: TreasuryAccount[];
   transactions: LedgerTransaction[];
+  includeConfidential?: boolean;
 }): void {
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   const w = doc.internal.pageSize.getWidth();
   const margin = 14;
+  const visibleTxns = params.includeConfidential
+    ? params.transactions
+    : params.transactions.filter((t) => !t.is_founder_confidential);
 
   doc.setFillColor(...MAROON);
   doc.rect(0, 0, w, 26, "F");
@@ -117,7 +128,7 @@ export function generateMonthlyStatementPDF(params: {
   doc.text(`Treasury Statement — ${params.periodLabel}`, margin, 19);
   doc.text(`Generated ${new Date().toLocaleDateString("en-GB")}`, w - margin, 19, { align: "right" });
 
-  const posted = params.transactions.filter((t) => t.status === "posted");
+  const posted = visibleTxns.filter((t) => t.status === "posted");
   const totalIn = posted.filter((t) => t.direction === "income").reduce((s, t) => s + Number(t.amount_bdt), 0);
   const totalOut = posted.filter((t) => t.direction === "expense").reduce((s, t) => s + Number(t.amount_bdt), 0);
   const net = totalIn - totalOut;
@@ -144,13 +155,13 @@ export function generateMonthlyStatementPDF(params: {
   doc.setTextColor(...INK);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(11);
-  doc.text(`Ledger Transactions (${params.transactions.length})`, margin, nextY);
+  doc.text(`Ledger Transactions (${visibleTxns.length})`, margin, nextY);
 
   autoTable(doc, {
     startY: nextY + 4,
     margin: { left: margin, right: margin },
     head: [["Date", "Receipt", "Title", "Category", "Account", "Type", "Amount"]],
-    body: params.transactions.map((t) => [
+    body: visibleTxns.map((t) => [
       new Date(t.txn_date).toLocaleDateString("en-GB"),
       t.receipt_no || "—",
       t.title,
@@ -166,4 +177,138 @@ export function generateMonthlyStatementPDF(params: {
   });
 
   doc.save(`RoboBee_Treasury_Statement_${params.periodLabel.replace(/[^a-zA-Z0-9-_]/g, "_")}.pdf`);
+}
+
+export function generateCompetitionStatementPDF(params: {
+  ledger: CompetitionLedger;
+  contributions: CompetitionContribution[];
+  expenses: CompetitionExpense[];
+  settlements: CompetitionSettlement[];
+}): void {
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const w = doc.internal.pageSize.getWidth();
+  const margin = 14;
+
+  doc.setFillColor(...MAROON);
+  doc.rect(0, 0, w, 28, "F");
+  doc.setFillColor(...GOLD);
+  doc.rect(0, 28, w, 2, "F");
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(15);
+  doc.text("ROBOBEE INNOVATORS", margin, 11);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9.5);
+  doc.text(`Competition Financial Statement — ${params.ledger.title}`, margin, 18);
+  doc.setFontSize(8.5);
+  doc.text(`Status: ${params.ledger.status.toUpperCase()} • FY ${params.ledger.fiscal_year}`, margin, 23);
+  doc.text(`Generated ${new Date().toLocaleDateString("en-GB")}`, w - margin, 18, { align: "right" });
+
+  const totalCollected = params.contributions.reduce((s, c) => s + Number(c.amount_paid_bdt || 0), 0);
+  const postedExpenses = params.expenses.filter((e) => e.status === "posted");
+  const totalSpent = postedExpenses.reduce((s, e) => s + Number(e.amount_bdt || 0), 0);
+  const netBalance = totalCollected - totalSpent;
+
+  const regPool = params.contributions
+    .filter((c) => c.status === "verified")
+    .reduce((s, c) => s + Number(c.participation_fee_bdt || 0), 0);
+  const partsPool = params.contributions
+    .filter((c) => c.status === "verified")
+    .reduce((s, c) => s + Number(c.parts_fee_bdt || 0), 0);
+
+  autoTable(doc, {
+    startY: 36,
+    margin: { left: margin, right: margin },
+    head: [["Metric", "Amount (BDT)", "Notes"]],
+    body: [
+      ["Total Collected (Event Pool)", formatMoney(totalCollected), `Verified Reg Pool: ${formatMoney(regPool)} | Parts Pool: ${formatMoney(partsPool)}`],
+      ["Total Competition Expenses", formatMoney(totalSpent), `${postedExpenses.length} posted expense record(s)`],
+      [netBalance >= 0 ? "Net Surplus Remaining" : "Net Deficit", formatMoney(Math.abs(netBalance)), params.ledger.status === "settled" ? "Settled & locked" : "Isolated active pool (not yet in Main Treasury)"],
+    ],
+    theme: "grid",
+    headStyles: { fillColor: MAROON, textColor: 255, fontSize: 9 },
+    bodyStyles: { textColor: INK, fontSize: 9 },
+    columnStyles: { 1: { halign: "right", fontStyle: "bold" } },
+  });
+
+  let y = ((doc as any).lastAutoTable?.finalY || 72) + 8;
+
+  if (params.settlements.length > 0) {
+    const latest = params.settlements[0];
+    doc.setTextColor(...INK);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10.5);
+    doc.text("Settlement Summary", margin, y);
+    autoTable(doc, {
+      startY: y + 3,
+      margin: { left: margin, right: margin },
+      head: [["Type", "Wallet", "Voucher", "Amount", "Settled By"]],
+      body: params.settlements.map((s) => [
+        s.settlement_type.replace("_", " ").toUpperCase(),
+        s.wallet_name || "—",
+        s.receipt_no || "—",
+        formatMoney(s.net_amount_bdt),
+        `${s.settled_by_name} (${new Date(s.created_at).toLocaleDateString("en-GB")})`,
+      ]),
+      theme: "grid",
+      headStyles: { fillColor: GOLD, textColor: 255, fontSize: 8.5 },
+      bodyStyles: { textColor: INK, fontSize: 8.5 },
+    });
+    y = ((doc as any).lastAutoTable?.finalY || y + 18) + 8;
+    void latest;
+  }
+
+  doc.setTextColor(...INK);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10.5);
+  doc.text(`Participant Contributions (${params.contributions.length})`, margin, y);
+
+  autoTable(doc, {
+    startY: y + 3,
+    margin: { left: margin, right: margin },
+    head: [["Participant", "Type", "Category", "Reg", "Parts", "Adj.", "Due", "Paid", "Status"]],
+    body: params.contributions.map((c) => [
+      c.participant_name,
+      c.participant_type,
+      c.segment_name || "General",
+      String(Number(c.participation_fee_bdt || 0)),
+      String(Number(c.parts_fee_bdt || 0)),
+      String(Number(c.custom_adjustment_bdt || 0)),
+      String(Number(c.total_due_bdt || 0)),
+      String(Number(c.amount_paid_bdt || 0)),
+      c.status.replace("_", " "),
+    ]),
+    theme: "striped",
+    headStyles: { fillColor: MAROON, textColor: 255, fontSize: 7.5 },
+    bodyStyles: { textColor: INK, fontSize: 7.2 },
+  });
+
+  y = ((doc as any).lastAutoTable?.finalY || y + 25) + 8;
+  doc.setTextColor(...INK);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10.5);
+  doc.text(`Competition Expenses (${params.expenses.length})`, margin, y);
+
+  autoTable(doc, {
+    startY: y + 3,
+    margin: { left: margin, right: margin },
+    head: [["Date", "Category", "Item / Description", "Vendor", "Via", "Status", "Amount"]],
+    body: params.expenses.map((e) => [
+      new Date(e.spent_date).toLocaleDateString("en-GB"),
+      EXPENSE_CATEGORY_LABELS[e.category] || e.category,
+      e.title,
+      e.vendor || "—",
+      e.paid_via,
+      e.status.toUpperCase(),
+      formatMoney(e.amount_bdt),
+    ]),
+    theme: "striped",
+    headStyles: { fillColor: MAROON, textColor: 255, fontSize: 7.8 },
+    bodyStyles: { textColor: INK, fontSize: 7.5 },
+    columnStyles: { 6: { halign: "right", fontStyle: "bold" } },
+  });
+
+  const slug = params.ledger.title.replace(/[^a-zA-Z0-9-_]/g, "_").slice(0, 48);
+  doc.save(`RoboBee_Competition_Statement_${slug}.pdf`);
 }

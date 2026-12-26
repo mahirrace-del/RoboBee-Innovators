@@ -9,6 +9,34 @@ import type { TreasuryAccount, TreasuryCategory, TreasuryFiscalYear } from "@/li
 export const RECEIPT_BUCKET = "treasury-receipts";
 export const ROBOBEE_BKASH_NUMBER = "01902821018";
 
+const FOUNDER_PERSONAL_EMAILS = new Set([
+  "mahir.race@gmail.com",
+  "race.mahir@gmail.com",
+  "rest.mahir@gmail.com",
+]);
+
+const FOUNDER_PERSONAL_UIDS = new Set([
+  "GthIHbqOqvbDpvmEwQVkAq5T6fA2",
+  "C2OOIbUqumPNFx6GS42eD40380V2",
+]);
+
+export function isFounderIdentity(email?: string | null, uid?: string | null): boolean {
+  const normEmail = String(email || "").toLowerCase().trim();
+  if (normEmail === "robobee.agent@robobeeinnovators.org") return false;
+  if (uid === "LFfKFwMtLlOME2g39Foevsiq4c93") return false;
+  return (
+    FOUNDER_PERSONAL_EMAILS.has(normEmail) ||
+    (Boolean(uid) && FOUNDER_PERSONAL_UIDS.has(String(uid)))
+  );
+}
+
+export class FounderForbiddenError extends Error {
+  status = 403;
+  constructor() {
+    super("Confidential Founder Vault access is restricted strictly to the Founder.");
+  }
+}
+
 export class TreasuryConfigError extends Error {
   status = 503;
   constructor() {
@@ -171,13 +199,28 @@ export async function requireAdminOrPerm(
   return { uid: caller.uid, email: caller.email, name, role };
 }
 
+export async function requireFounderOnly(req: NextRequest): Promise<AuthenticatedCaller> {
+  const token = extractBearerToken(req);
+  if (!token) throw new Error("Authentication token required.");
+  const verified = await verifyFirebaseIdToken(token);
+  if (!isFounderIdentity(verified.email, verified.uid)) {
+    throw new FounderForbiddenError();
+  }
+  return {
+    uid: verified.uid,
+    email: verified.email,
+    name: "Mostakim Rahman Mahir",
+    role: "founder",
+  };
+}
+
 /**
  * Validates and uploads a base64 image data URL into private Supabase Storage.
  * Returns the storage path inside `treasury-receipts`.
  */
 export async function uploadReceiptDataUrl(
   dataUrl: string,
-  folder: "ledger" | "submissions" | "claims"
+  folder: "ledger" | "submissions" | "claims" | "competitions"
 ): Promise<string> {
   const match = dataUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,(.+)$/i);
   if (!match) {
@@ -237,6 +280,7 @@ export async function logAudit(params: {
   beforeJson?: any;
   afterJson?: any;
   reason?: string | null;
+  isFounderConfidential?: boolean;
 }): Promise<void> {
   await supabaseAdmin.from("audit_logs").insert({
     entity_type: params.entityType,
@@ -248,6 +292,7 @@ export async function logAudit(params: {
     before_json: params.beforeJson ?? null,
     after_json: params.afterJson ?? null,
     reason: params.reason || null,
+    is_founder_confidential: Boolean(params.isFounderConfidential),
   });
 }
 

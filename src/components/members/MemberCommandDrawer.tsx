@@ -149,6 +149,15 @@ export function MemberCommandDrawer({
     loadSnapshot();
   }, [loadSnapshot]);
 
+  useEffect(() => {
+    if (!memberUid || mode !== "drawer" || !onClose) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [memberUid, mode, onClose]);
+
   if (!memberUid) return null;
 
   const member = snapshot?.member;

@@ -65,6 +65,7 @@ export async function GET(
         .eq("member_uid", uid)
         .eq("direction", "income")
         .eq("status", "posted")
+        .eq("is_founder_confidential", false)
         .order("txn_date", { ascending: false }),
       supabaseAdmin
         .from("expense_claims")
@@ -75,6 +76,7 @@ export async function GET(
         .from("audit_logs")
         .select("*")
         .eq("member_uid", uid)
+        .eq("is_founder_confidential", false)
         .order("created_at", { ascending: false })
         .limit(20),
       supabaseAdmin

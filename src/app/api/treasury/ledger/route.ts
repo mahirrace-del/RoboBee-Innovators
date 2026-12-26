@@ -4,6 +4,7 @@ import {
   assertSupabaseServiceRole,
   getAccountsAndCategories,
   getFiscalYearsState,
+  isFounderIdentity,
   logAudit,
   requireAdminOrPerm,
   resolveAccountForMethod,
@@ -16,10 +17,12 @@ export const runtime = "nodejs";
 
 export async function GET(req: NextRequest) {
   try {
-    await requireAdminOrPerm(req, "manage_finance");
+    const caller = await requireAdminOrPerm(req, "manage_finance");
+    const isFounder = isFounderIdentity(caller.email, caller.uid);
     assertSupabaseServiceRole();
 
     const sp = req.nextUrl.searchParams;
+    const includeConfidential = isFounder && sp.get("includeConfidential") === "true";
     const search = (sp.get("search") || "").trim().toLowerCase();
     const direction = sp.get("direction") || "all";
     const accountId = sp.get("accountId") || "";
@@ -61,6 +64,9 @@ export async function GET(req: NextRequest) {
         if (competitionId) {
           q = q.eq("competition_id", competitionId);
         }
+        if (!includeConfidential) {
+          q = q.eq("is_founder_confidential", false);
+        }
         return q;
       })(),
     ]);
@@ -75,7 +81,11 @@ export async function GET(req: NextRequest) {
       amount_bdt: Number(t.amount_bdt || 0),
       account_name: accMap.get(t.account_id)?.name || "Account",
       to_account_name: t.to_account_id ? accMap.get(t.to_account_id)?.name || null : null,
-      category_name: t.category_id ? catMap.get(t.category_id)?.name || null : null,
+      category_name: t.is_founder_confidential
+        ? "Founder Vault"
+        : t.category_id
+        ? catMap.get(t.category_id)?.name || null
+        : null,
     }));
 
     if (/^\d{4}$/.test(yearParam)) {

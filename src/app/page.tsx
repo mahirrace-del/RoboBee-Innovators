@@ -38,6 +38,8 @@ import {
   getCompetitionCustomFields,
   getFieldLabel,
 } from "@/lib/competitionFormFields";
+import { formatCostLine, normalizeSegmentCost } from "@/lib/competitionTypes";
+import { compressReceiptFile } from "@/lib/treasuryClient";
 
 const InteractiveRobotScene = dynamic(
   () => import("@/components/public/InteractiveRobotScene"),
@@ -76,7 +78,7 @@ interface AchievementData {
 export default function Home() {
   // Live Firestore Real-Time Subscriptions with Resilient Default Fallbacks
   const [projects, setProjects] = useState<ProjectData[]>(DEFAULT_PROJECTS);
-  const [competitions, setCompetitions] = useState<CompetitionCardItem[]>(DEFAULT_COMPETITIONS);
+  const [competitions, setCompetitions] = useState<CompetitionCardItem[]>([]);
   const [achievements, setAchievements] = useState<AchievementData[]>(DEFAULT_ACHIEVEMENTS);
   const [marquees, setMarquees] = useState<MarqueeItem[]>(DEFAULT_MARQUEES);
   const [leaders, setLeaders] = useState<LeaderData[]>(DEFAULT_LEADERS);
@@ -94,6 +96,9 @@ export default function Home() {
   const [regTeamName, setRegTeamName] = useState("");
   const [regNotes, setRegNotes] = useState("");
   const [regExtraValues, setRegExtraValues] = useState<Record<string, string>>({});
+  const [regPaymentMethod, setRegPaymentMethod] = useState<"bKash" | "Cash">("bKash");
+  const [regTrxId, setRegTrxId] = useState("");
+  const [regReceiptDataUrl, setRegReceiptDataUrl] = useState<string | null>(null);
   const [regAgreed, setRegAgreed] = useState(false);
   const [isSubmittingReg, setIsSubmittingReg] = useState(false);
   const [regSuccess, setRegSuccess] = useState(false);
@@ -113,24 +118,29 @@ export default function Home() {
       }
     );
 
-    // 2. Live Competitions from Admin CMS (Sorted chronologically by date)
+    // 2. Live Competitions from Admin CMS (No placeholder flash; keeps archive if all completed)
     const unsubCompetitions = onSnapshot(
       collection(db, "competitions"),
       (snap) => {
         if (!snap.empty) {
-          const publicComps = snap.docs
+          const publicAll = snap.docs
             .map((d) => ({ id: d.id, ...d.data() } as CompetitionCardItem))
-            .filter((c) => c.visibility !== "members_only" && c.status !== "Completed");
-          publicComps.sort((a, b) => {
+            .filter((c) => c.visibility !== "members_only");
+          const activePublic = publicAll.filter((c) => c.status !== "Completed");
+          const chosen = activePublic.length > 0 ? activePublic : publicAll.slice(0, 4);
+          chosen.sort((a, b) => {
             const timeA = a.date ? new Date(a.date).getTime() : 0;
             const timeB = b.date ? new Date(b.date).getTime() : 0;
-            return timeA - timeB;
+            return timeB - timeA;
           });
-          setCompetitions(publicComps);
+          setCompetitions(chosen);
+        } else {
+          setCompetitions(DEFAULT_COMPETITIONS);
         }
       },
       (err) => {
-        console.warn("Could not read competitions from Firestore (using built-in defaults):", err);
+        console.warn("Could not read competitions from Firestore:", err);
+        setCompetitions(DEFAULT_COMPETITIONS);
       }
     );
 
@@ -213,6 +223,9 @@ export default function Home() {
     const firstSegId = comp.segments && comp.segments.length > 0 ? comp.segments[0].id : "default";
     setSelectedSegmentId(firstSegId);
     setRegExtraValues({});
+    setRegPaymentMethod("bKash");
+    setRegTrxId("");
+    setRegReceiptDataUrl(null);
     setRegAgreed(false);
     setRegSuccess(false);
     setRegError("");
@@ -227,6 +240,9 @@ export default function Home() {
     setRegTeamName("");
     setRegNotes("");
     setRegExtraValues({});
+    setRegPaymentMethod("bKash");
+    setRegTrxId("");
+    setRegReceiptDataUrl(null);
     setRegAgreed(false);
     setRegSuccess(false);
     setRegError("");
@@ -304,31 +320,29 @@ export default function Home() {
         fee: selectedComp.fee || 0,
       };
 
-      // 100% Admin CMS Competitions Dashboard Compatibility:
-      // Writes both standard schema (fullName, whatsapp, location, experience, submittedAt)
-      // and legacy aliases for bulletproof interoperability.
-      await addDoc(collection(db, "public_competition_registrations"), {
-        competitionId: selectedComp.id,
-        competitionName: selectedComp.name,
-        segmentId: selectedSegmentId,
-        segmentName: chosenSegment.name,
-        fee: chosenSegment.fee || 0,
-        fullName: regName.trim(),
-        applicantName: regName.trim(),
-        whatsapp: regPhone.trim(),
-        phone: regPhone.trim(),
-        email: regEmail.trim(),
-        location: regInstitution.trim(),
-        institution: regInstitution.trim(),
-        teamName: regTeamName.trim(),
-        experience: regNotes.trim(),
-        notes: regNotes.trim(),
-        formResponses,
-        ...(Object.keys(customFieldLabels).length > 0 ? { customFieldLabels } : {}),
-        submittedAt: serverTimestamp(),
-        createdAt: serverTimestamp(),
-        status: "pending",
+      const apiRes = await fetch("/api/competitions/public-register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          competitionId: selectedComp.id,
+          segmentId: selectedSegmentId,
+          fullName: regName.trim(),
+          whatsapp: regPhone.trim(),
+          email: regEmail.trim(),
+          institution: regInstitution.trim(),
+          teamName: regTeamName.trim(),
+          notes: regNotes.trim(),
+          formResponses,
+          customFieldLabels,
+          paymentMethod: regTrxId.trim() ? regPaymentMethod : null,
+          trxId: regTrxId.trim() || null,
+          receiptDataUrl: regReceiptDataUrl,
+        }),
       });
+      const apiJson = await apiRes.json().catch(() => ({}));
+      if (!apiRes.ok || apiJson?.ok === false) {
+        throw new Error(apiJson?.error || "Failed to submit registration.");
+      }
 
       setRegSuccess(true);
     } catch (err: unknown) {
@@ -729,10 +743,15 @@ export default function Home() {
                             <div className={styles.modalCategoryDetails}>
                               <div className={styles.modalCategoryTop}>
                                 <span>{seg.name}</span>
-                                {seg.fee > 0 && (
-                                  <span className={styles.modalCategoryFee}>{seg.fee} BDT</span>
+                                {normalizeSegmentCost(seg).totalFeeBdt > 0 && (
+                                  <span className={styles.modalCategoryFee}>৳{normalizeSegmentCost(seg).totalFeeBdt.toLocaleString("en-US")}</span>
                                 )}
                               </div>
+                              {normalizeSegmentCost(seg).hasBreakdown && (
+                                <div style={{ fontSize: "0.74rem", color: "#F4B304", fontWeight: 700, marginTop: "0.18rem" }}>
+                                  {formatCostLine(seg)}
+                                </div>
+                              )}
                               {seg.description && (
                                 <div className={styles.modalCategoryNote}>{seg.description}</div>
                               )}
@@ -944,6 +963,54 @@ export default function Home() {
                     className={styles.modalTextarea}
                   />
                 </div>
+
+                {/* Optional Payment Proof for Paid Categories */}
+                {(() => {
+                  const chosen = selectedComp.segments?.find((s: Segment) => s.id === selectedSegmentId);
+                  const cost = normalizeSegmentCost(chosen);
+                  if (cost.totalFeeBdt <= 0) return null;
+                  return (
+                    <div className={styles.modalFormGroup} style={{ padding: "0.85rem", borderRadius: 10, border: "1px solid rgba(244, 179, 4, 0.35)", background: "rgba(244, 179, 4, 0.08)" }}>
+                      <label className={styles.modalLabel}>
+                        Optional Payment Proof — {formatCostLine(chosen)}
+                      </label>
+                      <div style={{ fontSize: "0.76rem", color: "#CBD5E1", marginBottom: "0.55rem" }}>
+                        {selectedComp.paymentInstructions || "Send Money to RoboBee bKash: 01902821018 (Personal) or pay later via WhatsApp confirmation."}
+                      </div>
+                      <div className={styles.modalTwoColGrid}>
+                        <select
+                          className={styles.modalInput}
+                          value={regPaymentMethod}
+                          onChange={(e) => setRegPaymentMethod(e.target.value as "bKash" | "Cash")}
+                        >
+                          <option value="bKash">bKash (01902821018)</option>
+                          <option value="Cash">Cash at Lab</option>
+                        </select>
+                        <input
+                          type="text"
+                          className={styles.modalInput}
+                          placeholder="bKash TrxID (optional now)"
+                          value={regTrxId}
+                          onChange={(e) => setRegTrxId(e.target.value)}
+                        />
+                      </div>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ marginTop: "0.55rem", fontSize: "0.75rem", color: "#CBD5E1" }}
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) { setRegReceiptDataUrl(null); return; }
+                          try {
+                            setRegReceiptDataUrl(await compressReceiptFile(f));
+                          } catch {
+                            setRegError("Receipt must be a valid image file.");
+                          }
+                        }}
+                      />
+                    </div>
+                  );
+                })()}
 
                 {/* Terms & WhatsApp Contact Agreement Checkbox */}
                 <label className={styles.modalCheckboxLabel}>

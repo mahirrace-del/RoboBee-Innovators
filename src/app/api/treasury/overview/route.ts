@@ -7,6 +7,7 @@ import {
   getFiscalYearsState,
   getRecentMonths,
   getYearMonths,
+  isFounderIdentity,
   requireAdminOrPerm,
   signReceiptUrls,
   TreasuryConfigError,
@@ -17,7 +18,8 @@ export const runtime = "nodejs";
 
 export async function GET(req: NextRequest) {
   try {
-    await requireAdminOrPerm(req, "manage_finance");
+    const caller = await requireAdminOrPerm(req, "manage_finance");
+    const isFounder = isFounderIdentity(caller.email, caller.uid);
     assertSupabaseServiceRole();
 
     const yearParam = (req.nextUrl.searchParams.get("year") || "").trim().toLowerCase();
@@ -73,6 +75,9 @@ export async function GET(req: NextRequest) {
 
     const postedAll = allTxns.filter((t) => t.status === "posted");
     const postedScoped = scopedTxns.filter((t) => t.status === "posted");
+    // Strip strictly confidential Founder Vault entries from team P&L charts & recent activity
+    const publicScopedTxns = scopedTxns.filter((t) => !t.is_founder_confidential);
+    const postedPublicScoped = postedScoped.filter((t) => !t.is_founder_confidential);
 
     // Compute per-wallet balances respecting Fresh Start vs Carry Forward
     const balanceMap = new Map<string, number>();
@@ -116,7 +121,7 @@ export async function GET(req: NextRequest) {
     let monthOutflowBdt = 0;
     const expenseByCatMap = new Map<string, number>();
 
-    for (const t of postedScoped) {
+    for (const t of postedPublicScoped) {
       const amt = Number(t.amount_bdt || 0);
       const txnMonth = String(t.txn_date || "").slice(0, 7);
 
@@ -165,7 +170,7 @@ export async function GET(req: NextRequest) {
       }))
       .sort((a, b) => b.total - a.total);
 
-    const recentSlice = scopedTxns.slice(0, 10);
+    const recentSlice = publicScopedTxns.slice(0, 10);
     const signedUrls = await signReceiptUrls(recentSlice.map((t) => t.receipt_path));
 
     const recentTransactions = recentSlice.map((t) => ({
@@ -182,6 +187,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
+      isFounder,
       selectedYear,
       activeFiscalYear: activeYear,
       fiscalYears,

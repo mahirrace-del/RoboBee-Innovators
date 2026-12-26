@@ -209,6 +209,12 @@
   gap: 1rem;
 }
 
+@media (min-width: 1280px) {
+  .kpiGrid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
 .kpiCard {
   background: #ffffff;
   border: 1px solid #e5ded5;

@@ -2,9 +2,35 @@
 
 import { useAuth } from "@/context/AuthContext";
 import { db } from "@/lib/firebase";
-import { collection, query, onSnapshot, addDoc, updateDoc, doc, serverTimestamp } from "firebase/firestore";
-import { useEffect, useState } from "react";
-import styles from "./competitions.module.css";
+import {
+  addDoc,
+  collection,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  where,
+} from "firebase/firestore";
+import { useCallback, useEffect, useState } from "react";
+import { compressReceiptFile, treasuryFetch } from "@/lib/treasuryClient";
+import { formatBdt } from "@/lib/treasuryTypes";
+import {
+  formatCostLine,
+  getRegistrationDeadlineMeta,
+  normalizeSegmentCost,
+  type CompetitionContribution,
+  type CompetitionRecord,
+  type CompetitionSegment,
+} from "@/lib/competitionTypes";
+import {
+  COMPETITION_FORM_FIELDS,
+  getCompetitionCustomFields,
+  getCompetitionRequiredFields,
+  getFieldLabel,
+  getInitialMemberFormValues,
+  type CustomCompetitionField,
+} from "@/lib/competitionFormFields";
+import { SUB_TEAM_ROLES, type ProjectVaultAsset, type SubTeamRoleType } from "@/lib/portalRelations";
+import styles from "@/components/competitions/competitions-ui.module.css";
 import {
   Trophy,
   Calendar,
@@ -21,39 +47,30 @@ import {
   ClipboardList,
   ChevronDown,
   ChevronUp,
+  Clock,
+  Award,
+  BookOpen,
+  Upload,
 } from "lucide-react";
-import { SUB_TEAM_ROLES, SubTeamRoleType, ProjectVaultAsset } from "@/lib/portalRelations";
-import {
-  COMPETITION_FORM_FIELDS,
-  CustomCompetitionField,
-  getCompetitionRequiredFields,
-  getCompetitionCustomFields,
-  getFieldLabel,
-  getInitialMemberFormValues,
-} from "@/lib/competitionFormFields";
-
-interface Segment {
-  id: string;
-  name: string;
-  fee: number;
-  maxParticipants: number;
-  description?: string;
-}
 
 export default function CompetitionsPage() {
   const { user, userData } = useAuth();
-  
-  const [activeTab, setActiveTab] = useState<"tournaments" | "subteams" | "vault">("tournaments");
-  const [competitions, setCompetitions] = useState<any[]>([]);
-  const [myApplications, setMyApplications] = useState<any[]>([]);
-  const [competitionApplications, setCompetitionApplications] = useState<any[]>([]);
-  const [selectedSegments, setSelectedSegments] = useState<{ [compId: string]: string }>({});
-  const [applyingSegmentId, setApplyingSegmentId] = useState<string | null>(null);
 
-  // Dynamic competition application form modal state
+  const [activeTab, setActiveTab] = useState<"tournaments" | "subteams" | "vault">("tournaments");
+  const [competitions, setCompetitions] = useState<CompetitionRecord[]>([]);
+  const [myApplications, setMyApplications] = useState<any[]>([]);
+  const [slotCounts, setSlotCounts] = useState<Record<string, Record<string, number>>>({});
+  const [myContribs, setMyContribs] = useState<CompetitionContribution[]>([]);
+  const [selectedSegments, setSelectedSegments] = useState<Record<string, string>>({});
+  const [applyingKey, setApplyingKey] = useState<string | null>(null);
+
+  const [toast, setToast] = useState("");
+  const [error, setError] = useState("");
+
+  // Dynamic competition apply modal
   const [applyModal, setApplyModal] = useState<{
-    comp: { id: string; name: string; fee?: number; maxParticipants?: number; segments?: Segment[]; requiredFormFields?: string[]; customFormFields?: CustomCompetitionField[] };
-    segment: Segment;
+    comp: CompetitionRecord;
+    segment: CompetitionSegment;
     requiredFieldKeys: string[];
     customFields: CustomCompetitionField[];
   } | null>(null);
@@ -61,13 +78,15 @@ export default function CompetitionsPage() {
   const [applyFormError, setApplyFormError] = useState("");
   const [expandedMyAppId, setExpandedMyAppId] = useState<string | null>(null);
 
-  // Payment form state
-  const [activePaymentCompId, setActivePaymentCompId] = useState<string | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState("bKash");
+  // Payment submission form state
+  const [activePayAppId, setActivePayAppId] = useState<string | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<"bKash" | "Cash">("bKash");
   const [paymentTxn, setPaymentTxn] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [paymentNote, setPaymentNote] = useState("");
+  const [paymentReceipt, setPaymentReceipt] = useState<string | null>(null);
+  const [submittingPay, setSubmittingPay] = useState(false);
 
-  // Sub-Team Roster & Build Logs state
+  // Sub-Team Roster
   const [subteamRoster, setSubteamRoster] = useState<any[]>([]);
   const [selectedSubteamCompId, setSelectedSubteamCompId] = useState("");
   const [selectedSubteamSegmentId, setSelectedSubteamSegmentId] = useState("");
@@ -76,7 +95,7 @@ export default function CompetitionsPage() {
   const [buildLogNote, setBuildLogNote] = useState("");
   const [submittingRole, setSubmittingRole] = useState(false);
 
-  // Project Vault state (Schematics, Firmware GitHub Links, 3D CAD .step/.stl)
+  // Project Vault
   const [vaultAssets, setVaultAssets] = useState<ProjectVaultAsset[]>([]);
   const [vaultTitle, setVaultTitle] = useState("");
   const [vaultType, setVaultType] = useState<"schematic" | "firmware" | "cad" | "documentation">("firmware");
@@ -87,38 +106,51 @@ export default function CompetitionsPage() {
   const [vaultNotes, setVaultNotes] = useState("");
   const [submittingVault, setSubmittingVault] = useState(false);
 
-  const getApplicationSegmentId = (application: any) => {
-    if (application.segmentId) return application.segmentId;
-    const competition = competitions.find((item) => item.id === application.competitionId);
-    return competition?.segments?.[0]?.id || "default";
+  const flash = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(""), 3500);
   };
+
+  const refreshServerState = useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await treasuryFetch<{
+        slotCounts: Record<string, Record<string, number>>;
+        contributions: CompetitionContribution[];
+      }>("/api/competitions/my");
+      setSlotCounts(res.slotCounts || {});
+      setMyContribs(res.contributions || []);
+    } catch {
+      // Non-fatal fallback
+    }
+  }, [user]);
 
   useEffect(() => {
     if (!user) return;
 
-    const compQ = query(collection(db, "competitions"));
-    const unsubComp = onSnapshot(compQ, (snap) => {
-      const data = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as any));
-      data.sort((a, b) => new Date(a.date || 0).getTime() - new Date(b.date || 0).getTime());
+    const unsubComp = onSnapshot(collection(db, "competitions"), (snap) => {
+      const data = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as CompetitionRecord));
+      data.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
       setCompetitions(data);
     });
 
-    const appQ = query(collection(db, "competition_participants"));
-    const unsubApp = onSnapshot(appQ, (snap) => {
-      const data = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as any));
-      setCompetitionApplications(data);
-      setMyApplications(data.filter(p => p.userId === user.uid));
+    // Scoped strictly to userId to satisfy tightened Firestore PII rules!
+    const myAppQuery = query(collection(db, "competition_participants"), where("userId", "==", user.uid));
+    const unsubApp = onSnapshot(myAppQuery, (snap) => {
+      setMyApplications(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })));
     });
 
     const unsubSubteams = onSnapshot(collection(db, "competition_subteams"), (snap) => {
-      setSubteamRoster(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      setSubteamRoster(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })));
     });
 
     const unsubVault = onSnapshot(collection(db, "project_vault"), (snap) => {
-      const assets = snap.docs.map(d => ({ id: d.id, ...d.data() } as ProjectVaultAsset));
+      const assets = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as ProjectVaultAsset));
       assets.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
       setVaultAssets(assets);
     });
+
+    refreshServerState();
 
     return () => {
       unsubComp();
@@ -126,158 +158,116 @@ export default function CompetitionsPage() {
       unsubSubteams();
       unsubVault();
     };
-  }, [user]);
+  }, [user, refreshServerState]);
 
-  const submitCompetitionApplication = async (
-    comp: { id: string; name: string },
-    selectedSeg: Segment,
-    formResponses?: Record<string, string>,
-    customFieldLabels?: Record<string, string>
-  ) => {
+  const handleOpenApply = (comp: CompetitionRecord) => {
     if (!user) return;
-    try {
-      setApplyingSegmentId(`${comp.id}:${selectedSeg.id}`);
-      const payload: Record<string, unknown> = {
-        userId: user.uid,
-        competitionId: comp.id,
-        competitionName: comp.name,
-        segmentId: selectedSeg.id,
-        segmentName: selectedSeg.name,
-        fee: selectedSeg.fee,
-        status: "pending_approval",
-        paymentStatus: "unpaid",
-        appliedAt: serverTimestamp(),
-      };
-
-      if (formResponses && Object.keys(formResponses).length > 0) {
-        payload.formResponses = formResponses;
-        if (customFieldLabels && Object.keys(customFieldLabels).length > 0) {
-          payload.customFieldLabels = customFieldLabels;
-        }
-        if (formResponses.fullName) payload.fullName = formResponses.fullName;
-        if (formResponses.contactNumber) payload.contactNumber = formResponses.contactNumber;
-        if (formResponses.institution) payload.institution = formResponses.institution;
-        if (formResponses.email) payload.email = formResponses.email;
-      }
-
-      await addDoc(collection(db, "competition_participants"), payload);
-      setApplyModal(null);
-      setApplyFormError("");
-      alert(`Application submitted for "${selectedSeg.name}"! Waiting for admin approval.`);
-    } catch (error) {
-      console.error("Error applying:", error);
-      alert("Failed to apply. Please try again.");
-    } finally {
-      setApplyingSegmentId(null);
-    }
-  };
-
-  const handleApply = async (comp: {
-    id: string;
-    name: string;
-    fee?: number;
-    maxParticipants?: number;
-    segments?: Segment[];
-    requiredFormFields?: string[];
-    customFormFields?: CustomCompetitionField[];
-  }) => {
-    if (!user) return;
-
-    const segments: Segment[] = Array.isArray(comp.segments) && comp.segments.length > 0
+    const segments: CompetitionSegment[] = Array.isArray(comp.segments) && comp.segments.length > 0
       ? comp.segments
       : [{ id: "default", name: comp.name || "General Contest", fee: comp.fee || 0, maxParticipants: comp.maxParticipants || 30 }];
-
-    const selectedSegId = selectedSegments[comp.id] || segments[0]?.id;
-    const selectedSeg = segments.find(s => s.id === selectedSegId) || segments[0];
-
-    if (!selectedSeg) return;
-    const existingApplication = myApplications.find((application) =>
-      application.competitionId === comp.id && getApplicationSegmentId(application) === selectedSeg.id && application.status !== "rejected"
-    );
-    if (existingApplication) {
-      alert(`You already have an application for ${selectedSeg.name}.`);
-      return;
-    }
-    const activeApplications = competitionApplications.filter((application) =>
-      application.competitionId === comp.id && getApplicationSegmentId(application) === selectedSeg.id && application.status !== "rejected"
-    );
-    if (activeApplications.length >= (Number(selectedSeg.maxParticipants) || 30)) {
-      alert(`${selectedSeg.name} is full. Please choose another segment.`);
-      return;
-    }
+    const chosenId = selectedSegments[comp.id] || segments[0].id;
+    const segment = segments.find((s) => s.id === chosenId) || segments[0];
 
     const requiredFieldKeys = getCompetitionRequiredFields(comp);
     const customFields = getCompetitionCustomFields(comp);
 
     if (requiredFieldKeys.length === 0 && customFields.length === 0) {
-      await submitCompetitionApplication(comp, selectedSeg);
+      submitApplication(comp, segment, {}, undefined);
       return;
     }
 
-    const initialValues = getInitialMemberFormValues(user, userData, requiredFieldKeys, customFields);
-    setApplyFormValues(initialValues);
+    setApplyFormValues(getInitialMemberFormValues(user, userData, requiredFieldKeys, customFields));
     setApplyFormError("");
-    setApplyModal({
-      comp,
-      segment: selectedSeg,
-      requiredFieldKeys,
-      customFields,
-    });
+    setApplyModal({ comp, segment, requiredFieldKeys, customFields });
+  };
+
+  const submitApplication = async (
+    comp: CompetitionRecord,
+    segment: CompetitionSegment,
+    formResponses: Record<string, string>,
+    customFieldLabels?: Record<string, string>
+  ) => {
+    if (!user) return;
+    const cost = normalizeSegmentCost(segment);
+    setApplyingKey(`${comp.id}:${segment.id}`);
+    setError("");
+    try {
+      await addDoc(collection(db, "competition_participants"), {
+        competitionId: comp.id,
+        competitionName: comp.name,
+        segmentId: segment.id,
+        segmentName: segment.name,
+        fee: cost.totalFeeBdt,
+        participationFeeBdt: cost.participationFeeBdt,
+        partsFeeBdt: cost.partsFeeBdt,
+        otherFeeBdt: cost.otherFeeBdt,
+        userId: user.uid,
+        userEmail: user.email,
+        fullName: formResponses.fullName || userData?.name || user.displayName || user.email,
+        contactNumber: formResponses.contactNumber || userData?.phone || "",
+        institution: formResponses.institution || userData?.institution || "",
+        formResponses,
+        ...(customFieldLabels && Object.keys(customFieldLabels).length > 0 ? { customFieldLabels } : {}),
+        status: "pending_approval",
+        paymentStatus: "unpaid",
+        appliedAt: serverTimestamp(),
+      });
+      setApplyModal(null);
+      flash(`Applied for ${comp.name} — ${segment.name}!`);
+      await refreshServerState();
+    } catch (e: any) {
+      setError(e?.message || "Failed to submit application.");
+    } finally {
+      setApplyingKey(null);
+    }
   };
 
   const handleConfirmApply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!applyModal) return;
-
-    const missingLabels: string[] = [];
-    const cleanedResponses: Record<string, string> = {};
-
-    for (const key of applyModal.requiredFieldKeys) {
-      const val = (applyFormValues[key] || "").trim();
-      if (!val) {
-        missingLabels.push(getFieldLabel(key));
-      } else {
-        cleanedResponses[key] = val;
+    for (const k of applyModal.requiredFieldKeys) {
+      if (!(applyFormValues[k] || "").trim()) {
+        setApplyFormError(`Please complete ${getFieldLabel(k)}.`);
+        return;
       }
     }
-
-    const customFieldLabels: Record<string, string> = {};
+    const labels: Record<string, string> = {};
     for (const cf of applyModal.customFields) {
-      customFieldLabels[cf.id] = cf.label;
-      const val = (applyFormValues[cf.id] || "").trim();
-      if (cf.required && !val) {
-        missingLabels.push(cf.label);
-      } else if (val) {
-        cleanedResponses[cf.id] = val;
+      labels[cf.id] = cf.label;
+      if (cf.required && !(applyFormValues[cf.id] || "").trim()) {
+        setApplyFormError(`Please complete ${cf.label}.`);
+        return;
       }
     }
-
-    if (missingLabels.length > 0) {
-      setApplyFormError(`Please fill in all required fields: ${missingLabels.join(", ")}`);
-      return;
-    }
-
-    setApplyFormError("");
-    await submitCompetitionApplication(applyModal.comp, applyModal.segment, cleanedResponses, customFieldLabels);
+    await submitApplication(applyModal.comp, applyModal.segment, applyFormValues, labels);
   };
 
-  const handleSubmitPayment = async (e: React.FormEvent, applicationId: string) => {
+  const handleSubmitPayment = async (e: React.FormEvent, myApp: any) => {
     e.preventDefault();
-    setIsSubmitting(true);
+    setSubmittingPay(true);
+    setError("");
     try {
-      await updateDoc(doc(db, "competition_participants", applicationId), {
-        paymentStatus: "pending_verification",
-        method: paymentMethod,
-        txnId: paymentMethod === "bKash" ? paymentTxn : null,
+      await treasuryFetch("/api/competitions/my/pay", {
+        method: "POST",
+        body: JSON.stringify({
+          participantDocId: myApp.id,
+          competitionId: myApp.competitionId,
+          method: paymentMethod,
+          trxId: paymentMethod === "bKash" ? paymentTxn.trim() : "",
+          notes: paymentNote.trim(),
+          receiptDataUrl: paymentReceipt,
+        }),
       });
-      alert("Payment details submitted! Admin will verify your transaction.");
-      setActivePaymentCompId(null);
+      setActivePayAppId(null);
       setPaymentTxn("");
-    } catch (error) {
-      console.error("Error submitting payment:", error);
-      alert("Failed to submit payment.");
+      setPaymentNote("");
+      setPaymentReceipt(null);
+      flash("Payment proof submitted to the competition event pool for verification!");
+      await refreshServerState();
+    } catch (ex: any) {
+      setError(ex?.message || "Failed to submit payment.");
     } finally {
-      setIsSubmitting(false);
+      setSubmittingPay(false);
     }
   };
 
@@ -285,27 +275,27 @@ export default function CompetitionsPage() {
     e.preventDefault();
     if (!user || !selectedSubteamCompId || !subteamName.trim()) return;
     setSubmittingRole(true);
-    const compObj = competitions.find(c => c.id === selectedSubteamCompId);
+    setError("");
     try {
+      const compObj = competitions.find((c) => c.id === selectedSubteamCompId);
       await addDoc(collection(db, "competition_subteams"), {
         competitionId: selectedSubteamCompId,
-        competitionName: compObj ? compObj.name : "Competition Squad",
+        competitionName: compObj?.name || "Competition",
         segmentId: selectedSubteamSegmentId || null,
-        segmentName: compObj?.segments?.find((segment: Segment) => segment.id === selectedSubteamSegmentId)?.name || null,
+        segmentName: compObj?.segments?.find((s) => s.id === selectedSubteamSegmentId)?.name || null,
         subteamName: subteamName.trim(),
-        userId: user.uid,
-        userName: userData?.name || user.displayName || user.email || "Member",
-        userEmail: user.email,
         role: selectedSubteamRole,
         buildLog: buildLogNote.trim() || null,
+        userId: user.uid,
+        userName: userData?.name || user.displayName || user.email,
+        userEmail: user.email,
         updatedAt: new Date().toISOString(),
       });
       setSubteamName("");
       setBuildLogNote("");
-      alert("Sub-Team Role & Build Log registered in Competition Arena!");
-    } catch (err) {
-      console.error("Error registering subteam role:", err);
-      alert("Failed to register sub-team role.");
+      flash("Sub-team role & build log saved!");
+    } catch (ex: any) {
+      setError(ex?.message || "Failed to save sub-team role.");
     } finally {
       setSubmittingRole(false);
     }
@@ -315,13 +305,14 @@ export default function CompetitionsPage() {
     e.preventDefault();
     if (!user || !vaultTitle.trim() || !vaultUrl.trim()) return;
     setSubmittingVault(true);
-    const compObj = competitions.find(c => c.id === vaultCompId);
+    setError("");
     try {
+      const compObj = competitions.find((c) => c.id === vaultCompId);
       await addDoc(collection(db, "project_vault"), {
         competitionId: vaultCompId || "general",
         competitionName: compObj ? compObj.name : "General Robotics R&D",
         segmentId: vaultSegmentId || null,
-        segmentName: compObj?.segments?.find((segment: Segment) => segment.id === vaultSegmentId)?.name || null,
+        segmentName: compObj?.segments?.find((s) => s.id === vaultSegmentId)?.name || null,
         title: vaultTitle.trim(),
         assetType: vaultType,
         url: vaultUrl.trim(),
@@ -334,298 +325,243 @@ export default function CompetitionsPage() {
       setVaultTitle("");
       setVaultUrl("");
       setVaultNotes("");
-      alert("Engineering asset added to Project Vault!");
-    } catch (err) {
-      console.error("Error adding vault asset:", err);
-      alert("Failed to add asset to Project Vault.");
+      flash("Engineering asset published to Project Vault!");
+    } catch (ex: any) {
+      setError(ex?.message || "Failed to publish asset.");
     } finally {
       setSubmittingVault(false);
     }
   };
 
   return (
-    <div className={styles.container}>
-      <div className={styles.header} style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "1rem" }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <Trophy size={28} color="#9c6f18" />
-          <div>
-            <h1 style={{ fontSize: '1.85rem', color: 'var(--text-primary)', margin: 0 }}>Competition Arena &amp; Team Workbench</h1>
-            <p style={{ color: 'var(--text-secondary)', marginTop: '0.2rem', fontSize: '0.92rem' }}>
-              Register for robotics tournaments, coordinate sub-team engineering roles, and manage schematics &amp; CAD in the Project Vault.
-            </p>
+    <div className={styles.page}>
+      <div className={styles.pageHeader}>
+        <div>
+          <div className={styles.titleRow}>
+            <Trophy size={26} color="#9c6f18" />
+            <h1 className={styles.title}>Competition Arena &amp; Team Workbench</h1>
           </div>
+          <p className={styles.subtitle}>
+            Inspect transparent Reg + Parts fee breakdowns, register for categories, coordinate sub-teams, and publish schematics/CAD.
+          </p>
         </div>
 
-        {/* Arena Tab Switcher */}
-        <div style={{ display: "flex", background: "#ffffff", padding: "0.3rem", borderRadius: "10px", border: "1px solid rgba(255,255,255,0.08)", flexWrap: "wrap", gap: "0.25rem" }}>
-          <button
-            type="button"
-            onClick={() => setActiveTab("tournaments")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.45rem",
-              padding: "0.5rem 0.9rem",
-              borderRadius: "7px",
-              border: "none",
-              background: activeTab === "tournaments" ? "rgba(245, 184, 0, 0.16)" : "transparent",
-              color: activeTab === "tournaments" ? "#9c6f18" : "#6f665e",
-              fontWeight: 700,
-              fontSize: "0.82rem",
-              cursor: "pointer",
-            }}
-          >
-            <Trophy size={15} /> Tournaments ({competitions.length})
+        <div className={styles.tabBar}>
+          <button type="button" className={`${styles.tabBtn} ${activeTab === "tournaments" ? styles.tabBtnActive : ""}`} onClick={() => setActiveTab("tournaments")}>
+            <Trophy size={14} /> Tournaments ({competitions.length})
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("subteams")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.45rem",
-              padding: "0.5rem 0.9rem",
-              borderRadius: "7px",
-              border: "none",
-              background: activeTab === "subteams" ? "rgba(245, 184, 0, 0.16)" : "transparent",
-              color: activeTab === "subteams" ? "#9c6f18" : "#6f665e",
-              fontWeight: 700,
-              fontSize: "0.82rem",
-              cursor: "pointer",
-            }}
-          >
-            <Users size={15} /> Sub-Team Roster ({subteamRoster.length})
+          <button type="button" className={`${styles.tabBtn} ${activeTab === "subteams" ? styles.tabBtnActive : ""}`} onClick={() => setActiveTab("subteams")}>
+            <Users size={14} /> Sub-Team Roster ({subteamRoster.length})
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("vault")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.45rem",
-              padding: "0.5rem 0.9rem",
-              borderRadius: "7px",
-              border: "none",
-              background: activeTab === "vault" ? "rgba(245, 184, 0, 0.16)" : "transparent",
-              color: activeTab === "vault" ? "#9c6f18" : "#6f665e",
-              fontWeight: 700,
-              fontSize: "0.82rem",
-              cursor: "pointer",
-            }}
-          >
-            <FolderGit2 size={15} /> Project Vault ({vaultAssets.length})
+          <button type="button" className={`${styles.tabBtn} ${activeTab === "vault" ? styles.tabBtnActive : ""}`} onClick={() => setActiveTab("vault")}>
+            <FolderGit2 size={14} /> Project Vault ({vaultAssets.length})
           </button>
         </div>
       </div>
 
+      {toast && <div className={`${styles.noticeBanner} ${styles.noticeSuccess}`}>{toast}</div>}
+      {error && <div className={`${styles.noticeBanner} ${styles.noticeError}`}>{error}</div>}
+
       {activeTab === "tournaments" && (
-        <div className={styles.grid}>
-          {competitions.map(comp => {
-            const segments: Segment[] = Array.isArray(comp.segments) && comp.segments.length > 0 
-              ? comp.segments 
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: "1.25rem" }}>
+          {competitions.map((comp) => {
+            const segments: CompetitionSegment[] = Array.isArray(comp.segments) && comp.segments.length > 0
+              ? comp.segments
               : [{ id: "default", name: comp.name || "General Contest", fee: comp.fee || 0, maxParticipants: comp.maxParticipants || 30 }];
 
-            const currentChosenSegmentId = selectedSegments[comp.id] || segments[0]?.id;
-            const chosenSegment = segments.find(s => s.id === currentChosenSegmentId) || segments[0];
-            const myApp = myApplications.find(a => a.competitionId === comp.id && getApplicationSegmentId(a) === chosenSegment?.id && a.status !== "rejected");
-            const segmentApplicationCount = competitionApplications.filter((application) =>
-              application.competitionId === comp.id && getApplicationSegmentId(application) === chosenSegment?.id && application.status !== "rejected"
-            ).length;
-            const segmentFull = Boolean(chosenSegment && segmentApplicationCount >= (Number(chosenSegment.maxParticipants) || 30));
-            const compRequiredFieldsCount = getCompetitionRequiredFields(comp).length + getCompetitionCustomFields(comp).length;
+            const chosenSegId = selectedSegments[comp.id] || segments[0].id;
+            const chosenSeg = segments.find((s) => s.id === chosenSegId) || segments[0];
+            const myApp = myApplications.find(
+              (a) => a.competitionId === comp.id && (a.segmentId || segments[0].id) === chosenSeg.id && a.status !== "rejected"
+            );
+            const myContrib = myApp
+              ? myContribs.find((c) => c.participant_ref_id === myApp.id) || null
+              : null;
+            const occupied = slotCounts[comp.id]?.[chosenSeg.id] ?? 0;
+            const segmentFull = occupied >= Number(chosenSeg.maxParticipants || 30);
+            const deadlineMeta = getRegistrationDeadlineMeta(comp.registrationDeadline, comp.status);
+            const chosenCost = normalizeSegmentCost(chosenSeg);
 
             return (
               <div key={comp.id} className={styles.compCard}>
-                <div className={styles.compHeader}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem', marginBottom: '0.5rem' }}>
-                    <h2 style={{ fontSize: '1.4rem', color: 'var(--accent-primary)', margin: 0 }}>{comp.name}</h2>
-                    <span className={`${styles.badge} ${comp.status === 'Ongoing' ? styles.badgeSuccess : comp.status === 'Completed' ? styles.badgeDanger : styles.badgeWarning}`}>
+                <div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.6rem" }}>
+                    <h2 className={styles.compTitle} style={{ fontSize: "1.24rem" }}>{comp.name}</h2>
+                    <span className={`${styles.badge} ${comp.status === "Ongoing" ? styles.badgeGreen : comp.status === "Completed" ? styles.badgeRed : styles.badgeGold}`}>
                       {comp.status}
                     </span>
                   </div>
-
-                  <div className={styles.compMeta}>
-                    <span><Calendar size={14} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} /> {comp.date || "TBD"}</span>
-                    <span><MapPin size={14} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} /> {comp.location || "Club Lab"}</span>
+                  <div className={styles.factStrip} style={{ marginTop: "0.65rem" }}>
+                    <span className={styles.factItem}><Calendar size={13} color="#84243a" /> {comp.date || "TBD"}{comp.endDate ? ` – ${comp.endDate}` : ""}</span>
+                    <span className={styles.factItem}><MapPin size={13} color="#84243a" /> {comp.location || "Lab"}</span>
+                    {comp.eventHours && <span className={styles.factItem}><Clock size={13} color="#84243a" /> {comp.eventHours}</span>}
+                    {Number(comp.prizePoolBdt || 0) > 0 && (
+                      <span className={styles.factItem}><Award size={13} color="#9c6f18" /> <strong>{formatBdt(comp.prizePoolBdt)}</strong> Prize Pool</span>
+                    )}
+                    {deadlineMeta && (
+                      <span className={`${styles.badge} ${deadlineMeta.expired ? styles.badgeGray : deadlineMeta.urgent ? styles.badgeRed : styles.badgeBlue}`}>
+                        {deadlineMeta.label}
+                      </span>
+                    )}
+                    {comp.rulebookUrl && (
+                      <a href={comp.rulebookUrl} target="_blank" rel="noopener noreferrer" className={styles.factItem} style={{ color: "#1d4ed8", fontWeight: 700, textDecoration: "none" }}>
+                        <BookOpen size={13} /> Rulebook <ExternalLink size={11} />
+                      </a>
+                    )}
                   </div>
-
                   {comp.description && (
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.86rem', lineHeight: '1.45', margin: '0.5rem 0' }}>
-                      {comp.description}
-                    </p>
+                    <p style={{ fontSize: "0.84rem", color: "#5c534b", lineHeight: 1.48, margin: "0.7rem 0 0 0" }}>{comp.description}</p>
                   )}
                 </div>
 
-                {/* Segment selection stays available so members can register for multiple categories. */}
-                <div>
-                  <div className={styles.segmentsSelectionSection}>
-                    <div className={styles.segmentsSelectionTitle}>
-                      Select Your Competition Category:
-                    </div>
-
-                    <div className={styles.segmentOptionsList}>
-                      {segments.map((seg) => {
-                        const isSelected = seg.id === currentChosenSegmentId;
-                        return (
-                          <label 
-                            key={seg.id} 
-                            className={`${styles.segmentRadioCard} ${isSelected ? styles.segmentRadioCardActive : ""}`}
-                          >
-                            <input
-                              type="radio"
-                              name={`seg_${comp.id}`}
-                              value={seg.id}
-                              checked={isSelected}
-                              onChange={() => setSelectedSegments({ ...selectedSegments, [comp.id]: seg.id })}
-                              className={styles.segmentRadioInput}
-                            />
-                            <div className={styles.segmentCardInfo}>
-                              <div className={styles.segmentCardHeader}>
-                                <span>{seg.name}</span>
-                                <span className={styles.segmentCardFee}>{seg.fee} BDT</span>
-                              </div>
-                              <div className={styles.segmentCardDesc}>
-                                {competitionApplications.filter((application) => application.competitionId === comp.id && getApplicationSegmentId(application) === seg.id && application.status !== "rejected").length}/{seg.maxParticipants} places · {seg.description || "Open to team projects and member applications."}
-                              </div>
-                            </div>
-                          </label>
-                        );
-                      })}
-                    </div>
+                {/* Category Radio Cards */}
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
+                  <div className={styles.label} style={{ textTransform: "uppercase", letterSpacing: "0.45px" }}>
+                    Select Competition Category:
                   </div>
+                  {segments.map((seg) => {
+                    const active = seg.id === chosenSeg.id;
+                    const c = normalizeSegmentCost(seg);
+                    const segCount = slotCounts[comp.id]?.[seg.id] ?? 0;
+                    return (
+                      <label key={seg.id} className={`${styles.radioCard} ${active ? styles.radioCardActive : ""}`} style={{ padding: "0.75rem 0.85rem" }}>
+                        <input
+                          type="radio"
+                          name={`seg_${comp.id}`}
+                          checked={active}
+                          onChange={() => setSelectedSegments((p) => ({ ...p, [comp.id]: seg.id }))}
+                          style={{ marginTop: 3 }}
+                        />
+                        <div style={{ flex: 1 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
+                            <strong style={{ fontSize: "0.9rem", color: "#27211d" }}>{seg.name}</strong>
+                            <strong style={{ fontFamily: "var(--font-mono)", fontSize: "0.88rem", color: "#84243a" }}>
+                              {c.totalFeeBdt > 0 ? formatBdt(c.totalFeeBdt) : "Free"}
+                            </strong>
+                          </div>
+                          <div style={{ marginTop: "0.25rem" }}>
+                            <span className={styles.segmentCostLine}>{formatCostLine(seg)}</span>
+                          </div>
+                          <div style={{ fontSize: "0.76rem", color: "#6f665e", marginTop: "0.3rem" }}>
+                            {segCount}/{seg.maxParticipants} filled · {seg.description || "Open to club members."}
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
                 </div>
 
-                {/* ACTION / APPLICATION STATUS AREA */}
-                <div className={styles.actionArea}>
+                {/* Action / Status */}
+                <div style={{ marginTop: "auto" }}>
                   {!myApp ? (
-                    comp.status === "Upcoming" || comp.status === "Ongoing" ? (
-                      <div>
-                        {compRequiredFieldsCount > 0 && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', color: '#6f665e', marginBottom: '0.6rem' }}>
-                            <ClipboardList size={14} color="#9c6f18" />
-                            <span>Application form requires {compRequiredFieldsCount} detail{compRequiredFieldsCount === 1 ? "" : "s"}</span>
-                          </div>
-                        )}
-                        <button onClick={() => handleApply(comp)} className={styles.applyBtn} disabled={segmentFull || applyingSegmentId === `${comp.id}:${chosenSegment?.id}`}>
-                          <Trophy size={16} />
-                          {applyingSegmentId === `${comp.id}:${chosenSegment?.id}` ? "Submitting…" : segmentFull ? `${chosenSegment?.name} is full` : `Apply for ${chosenSegment?.name || "Competition"} (${chosenSegment?.fee || 0} BDT)`}
-                        </button>
-                      </div>
+                    (comp.status === "Upcoming" || comp.status === "Ongoing") && !deadlineMeta?.expired ? (
+                      <button
+                        type="button"
+                        className={styles.primaryBtn}
+                        style={{ width: "100%" }}
+                        disabled={segmentFull || applyingKey === `${comp.id}:${chosenSeg.id}`}
+                        onClick={() => handleOpenApply(comp)}
+                      >
+                        <Trophy size={15} />{" "}
+                        {segmentFull
+                          ? `${chosenSeg.name} is Full`
+                          : `Apply for ${chosenSeg.name} (${chosenCost.totalFeeBdt > 0 ? formatBdt(chosenCost.totalFeeBdt) : "Free"})`}
+                      </button>
                     ) : (
-                      <div style={{ color: 'var(--text-secondary)', fontStyle: 'italic', textAlign: 'center' }}>
-                        Competition is {comp.status?.toLowerCase()}
+                      <div style={{ textAlign: "center", fontSize: "0.82rem", color: "#6f665e", fontStyle: "italic", padding: "0.5rem", background: "#faf8f4", borderRadius: 9 }}>
+                        Registration is closed ({comp.status}).
                       </div>
                     )
                   ) : (
-                    <div className={styles.statusArea}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', background: 'rgba(244, 179, 4, 0.1)', padding: '0.6rem 0.85rem', borderRadius: '6px', border: '1px solid rgba(244, 179, 4, 0.2)' }}>
+                    <div style={{ background: "#faf8f4", border: "1px solid #e5ded5", borderRadius: 12, padding: "0.9rem", display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
                         <div>
-                          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Registered Category</div>
-                          <strong style={{ color: 'var(--accent-primary)', fontSize: '1rem' }}>{myApp.segmentName || "General Contest"}</strong>
+                          <div style={{ fontSize: "0.7rem", fontWeight: 800, color: "#6f665e", textTransform: "uppercase" }}>Your Category</div>
+                          <strong style={{ color: "#84243a" }}>{myApp.segmentName}</strong>
                         </div>
-                        <div style={{ textAlign: 'right' }}>
-                          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Category Fee</div>
-                          <strong style={{ color: 'var(--text-primary)', fontSize: '0.95rem' }}>{myApp.fee !== undefined ? myApp.fee : comp.fee} BDT</strong>
+                        <div style={{ textAlign: "right" }}>
+                          <div style={{ fontSize: "0.7rem", fontWeight: 800, color: "#6f665e", textTransform: "uppercase" }}>Your Fee Due</div>
+                          <strong style={{ fontFamily: "var(--font-mono)" }}>
+                            {formatBdt(myContrib ? myContrib.total_due_bdt : myApp.fee ?? chosenCost.totalFeeBdt)}
+                          </strong>
                         </div>
                       </div>
-                      
-                      {/* Approval Status */}
-                      <div style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <span className={styles.statusLabel}>Selection Status:</span>
-                        <span className={`${styles.badge} ${myApp.status === 'approved' ? styles.badgeSuccess : myApp.status === 'rejected' ? styles.badgeDanger : styles.badgeWarning}`}>
-                          {myApp.status === 'pending_approval' ? 'Waiting for Selection' : myApp.status}
+
+                      {myContrib && myContrib.custom_adjustment_bdt !== 0 && (
+                        <div style={{ fontSize: "0.75rem", color: "#865d10", background: "#fef7e6", border: "1px solid #ebd29b", borderRadius: 7, padding: "0.3rem 0.55rem" }}>
+                          Custom Adjustment: {myContrib.custom_adjustment_bdt > 0 ? "+" : ""}{formatBdt(myContrib.custom_adjustment_bdt)}
+                          {myContrib.adjustment_note ? ` — ${myContrib.adjustment_note}` : ""}
+                        </div>
+                      )}
+
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.4rem" }}>
+                        <span className={`${styles.badge} ${myApp.status === "approved" ? styles.badgeGreen : styles.badgeGold}`}>
+                          Selection: {myApp.status === "pending_approval" ? "Pending Review" : myApp.status}
+                        </span>
+                        <span className={`${styles.badge} ${myApp.paymentStatus === "verified" ? styles.badgeGreen : myApp.paymentStatus === "pending_verification" ? styles.badgeGold : styles.badgeRed}`}>
+                          Fee: {(myContrib?.status || myApp.paymentStatus || "unpaid").replace("_", " ")}
                         </span>
                       </div>
 
                       {myApp.formResponses && Object.keys(myApp.formResponses).length > 0 && (
-                        <div style={{ marginBottom: '0.75rem' }}>
-                          <button
-                            type="button"
-                            onClick={() => setExpandedMyAppId(expandedMyAppId === myApp.id ? null : myApp.id)}
-                            className={styles.submittedInfoToggle}
-                          >
-                            {expandedMyAppId === myApp.id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                            {expandedMyAppId === myApp.id ? "Hide submitted details" : "View submitted details"}
+                        <div>
+                          <button type="button" className={styles.secondaryBtn} style={{ fontSize: "0.74rem", padding: "0.28rem 0.55rem" }} onClick={() => setExpandedMyAppId(expandedMyAppId === myApp.id ? null : myApp.id)}>
+                            {expandedMyAppId === myApp.id ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                            {expandedMyAppId === myApp.id ? "Hide submitted info" : "View submitted info"}
                           </button>
                           {expandedMyAppId === myApp.id && (
-                            <div className={styles.submittedInfoBox}>
+                            <div style={{ marginTop: "0.45rem", fontSize: "0.76rem", color: "#4a403a", display: "grid", gap: "0.22rem" }}>
                               {Object.entries(myApp.formResponses as Record<string, string>).map(([k, v]) =>
-                                v ? (
-                                  <div key={k} className={styles.submittedInfoRow}>
-                                    <span className={styles.submittedInfoLabel}>
-                                      {getFieldLabel(k, myApp.customFieldLabels, comp.customFormFields)}:
-                                    </span>{" "}
-                                    <span>{v}</span>
-                                  </div>
-                                ) : null
+                                v ? <div key={k}><strong>{getFieldLabel(k, myApp.customFieldLabels, comp.customFormFields)}:</strong> {v}</div> : null
                               )}
                             </div>
                           )}
                         </div>
                       )}
 
-                      {/* Payment Status (if approved) */}
-                      {myApp.status === 'approved' && (
-                        <div style={{ background: 'rgba(0,0,0,0.25)', padding: '1rem', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
-                          <div style={{ marginBottom: '0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                            <span className={styles.statusLabel}>Fee Status:</span>
-                            <span className={`${styles.badge} ${myApp.paymentStatus === 'verified' ? styles.badgeSuccess : myApp.paymentStatus === 'unpaid' ? styles.badgeDanger : styles.badgeWarning}`}>
-                              {myApp.paymentStatus?.replace('_', ' ')}
-                            </span>
-                          </div>
-
-                          {myApp.paymentStatus === 'unpaid' && activePaymentCompId !== comp.id && (
-                            <button onClick={() => setActivePaymentCompId(comp.id)} className={styles.payBtn}>
-                              Pay Registration Fee ({myApp.fee !== undefined ? myApp.fee : comp.fee} BDT)
-                            </button>
-                          )}
-
-                          {activePaymentCompId === comp.id && (
-                            <form onSubmit={(e) => handleSubmitPayment(e, myApp.id)} className={styles.paymentForm}>
-                              <h4 style={{ fontSize: '0.9rem', marginBottom: '0.6rem', color: 'var(--text-primary)' }}>
-                                Submit Payment of {myApp.fee !== undefined ? myApp.fee : comp.fee} BDT
-                              </h4>
-                              <div style={{ marginBottom: '0.5rem' }}>
-                                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>
-                                  Payment Method
-                                </label>
-                                <select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)} className={styles.input}>
-                                  <option value="bKash">bKash (Send Money to 01902821018)</option>
-                                  <option value="Cash">Cash (Handover to Admin)</option>
-                                </select>
-                              </div>
-                              {paymentMethod === 'bKash' && (
-                                <div style={{ marginBottom: '0.5rem' }}>
-                                  <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>
-                                    bKash Transaction ID (TrxID)
-                                  </label>
-                                  <input 
-                                    type="text" 
-                                    required 
-                                    value={paymentTxn} 
-                                    onChange={e => setPaymentTxn(e.target.value)} 
-                                    className={styles.input} 
-                                    placeholder="e.g. 9X2B..." 
-                                  />
-                                </div>
-                              )}
-                              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem' }}>
-                                <button type="submit" disabled={isSubmitting} className={styles.submitBtn}>
-                                  {isSubmitting ? "Submitting..." : "Submit for Verification"}
-                                </button>
-                                <button type="button" onClick={() => setActivePaymentCompId(null)} className={styles.cancelBtn}>
-                                  Cancel
-                                </button>
-                              </div>
-                            </form>
-                          )}
-
-                          {myApp.paymentStatus === 'verified' && (
-                            <div style={{ color: '#2ecc71', fontWeight: 'bold', marginTop: '0.5rem', fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                              <CheckCircle2 size={16} />
-                              Enrolled officially in {myApp.segmentName}!
+                      {myApp.status === "approved" && myApp.paymentStatus !== "verified" && (
+                        activePayAppId === myApp.id ? (
+                          <form onSubmit={(e) => handleSubmitPayment(e, myApp)} style={{ display: "flex", flexDirection: "column", gap: "0.55rem", borderTop: "1px solid #e5ded5", paddingTop: "0.65rem" }}>
+                            <select className={styles.select} value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as any)}>
+                              <option value="bKash">bKash (01902821018 Personal)</option>
+                              <option value="Cash">Cash at RoboBee Lab</option>
+                            </select>
+                            {paymentMethod === "bKash" && (
+                              <input className={styles.input} required placeholder="bKash Transaction ID (TrxID)" value={paymentTxn} onChange={(e) => setPaymentTxn(e.target.value)} />
+                            )}
+                            <label style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", fontSize: "0.76rem", color: "#5c534b", cursor: "pointer" }}>
+                              <Upload size={13} /> {paymentReceipt ? "Receipt attached ✓" : "Attach screenshot receipt (optional)"}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                style={{ display: "none" }}
+                                onChange={async (e) => {
+                                  const f = e.target.files?.[0];
+                                  if (!f) return;
+                                  try {
+                                    setPaymentReceipt(await compressReceiptFile(f));
+                                  } catch (ex: any) {
+                                    setError(ex?.message || "Invalid image.");
+                                  }
+                                }}
+                              />
+                            </label>
+                            <input className={styles.input} placeholder="Note (optional)" value={paymentNote} onChange={(e) => setPaymentNote(e.target.value)} />
+                            <div style={{ display: "flex", gap: "0.45rem" }}>
+                              <button type="submit" className={styles.successBtn} disabled={submittingPay}>{submittingPay ? "Submitting..." : "Submit Payment"}</button>
+                              <button type="button" className={styles.secondaryBtn} onClick={() => setActivePayAppId(null)}>Cancel</button>
                             </div>
-                          )}
+                          </form>
+                        ) : (
+                          <button type="button" className={styles.goldBtn} onClick={() => setActivePayAppId(myApp.id)}>
+                            {myApp.paymentStatus === "pending_verification" ? "Update Payment Proof" : `Pay Fee (${formatBdt(myContrib ? myContrib.total_due_bdt : myApp.fee ?? chosenCost.totalFeeBdt)})`}
+                          </button>
+                        )
+                      )}
+
+                      {myApp.paymentStatus === "verified" && (
+                        <div style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem", color: "#065f46", fontWeight: 700, fontSize: "0.82rem" }}>
+                          <CheckCircle2 size={15} /> Enrolled &amp; verified in {myApp.segmentName}!
                         </div>
                       )}
                     </div>
@@ -634,129 +570,81 @@ export default function CompetitionsPage() {
               </div>
             );
           })}
-
-          {competitions.length === 0 && (
-            <div style={{ color: 'var(--text-secondary)', gridColumn: '1 / -1', textAlign: 'center', padding: '3rem' }}>
-              No competitions found at the moment. Check back soon!
-            </div>
-          )}
+          {competitions.length === 0 && <div className={styles.emptyState}>No competitions posted yet.</div>}
         </div>
       )}
 
       {activeTab === "subteams" && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "1.5rem" }}>
-          {/* Register Sub-Team Role & Build Log */}
-          <div className={styles.compCard}>
-            <h2 style={{ fontSize: "1.2rem", color: "#27211d", marginBottom: "0.35rem", display: "flex", alignItems: "center", gap: "0.45rem" }}>
-              <Users size={18} color="#9c6f18" /> Assign Sub-Team Engineering Role
-            </h2>
-            <p style={{ fontSize: "0.82rem", color: "#6f665e", marginBottom: "1rem" }}>
-              Designate your squad role (Team Lead, Firmware Engineer, Hardware Fabricator, or CAD Lead) and log build progress.
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(330px, 1fr))", gap: "1.25rem" }}>
+          <form className={styles.compCard} onSubmit={handleJoinSubteam}>
+            <h2 className={styles.sectionTitle}><Users size={17} color="#9c6f18" /> Assign Sub-Team Engineering Role</h2>
+            <p style={{ fontSize: "0.82rem", color: "#6f665e", margin: 0 }}>
+              Coordinate your squad role and log build progress for any competition.
             </p>
-            <form onSubmit={handleJoinSubteam} style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-              <div>
-                <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Target Competition</label>
-                <select
-                  required
-                  value={selectedSubteamCompId}
-                  onChange={(e) => {
-                    setSelectedSubteamCompId(e.target.value);
-                    setSelectedSubteamSegmentId("");
-                  }}
-                  className={styles.input}
-                >
-                  <option value="">Select Competition...</option>
-                  {competitions.map(c => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
+            <div className={styles.field}>
+              <label className={styles.label}>Target Competition *</label>
+              <select className={styles.select} required value={selectedSubteamCompId} onChange={(e) => { setSelectedSubteamCompId(e.target.value); setSelectedSubteamSegmentId(""); }}>
+                <option value="">Select Competition...</option>
+                {competitions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            {selectedSubteamCompId && (
+              <div className={styles.field}>
+                <label className={styles.label}>Category / Segment</label>
+                <select className={styles.select} value={selectedSubteamSegmentId} onChange={(e) => setSelectedSubteamSegmentId(e.target.value)}>
+                  <option value="">General competition team</option>
+                  {(competitions.find((c) => c.id === selectedSubteamCompId)?.segments || []).map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
                   ))}
                 </select>
               </div>
-              {selectedSubteamCompId && (
-                <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Competition Segment</label>
-                  <select value={selectedSubteamSegmentId} onChange={(e) => setSelectedSubteamSegmentId(e.target.value)} className={styles.input}>
-                    <option value="">General competition team</option>
-                    {(competitions.find((c) => c.id === selectedSubteamCompId)?.segments || []).map((segment: Segment) => (
-                      <option key={segment.id} value={segment.id}>{segment.name}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <div>
-                <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Sub-Team / Squad Name</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. RoboBEE Alpha Line-Follower Squad"
-                  value={subteamName}
-                  onChange={(e) => setSubteamName(e.target.value)}
-                  className={styles.input}
-                />
-              </div>
-              <div>
-                <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Engineering Role</label>
-                <select
-                  value={selectedSubteamRole}
-                  onChange={(e) => setSelectedSubteamRole(e.target.value as SubTeamRoleType)}
-                  className={styles.input}
-                >
-                  {SUB_TEAM_ROLES.map(r => (
-                    <option key={r} value={r}>{r}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Current Build Log / Milestone Status</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Calibrated 8-channel IR array & tuned PID Kp=1.8"
-                  value={buildLogNote}
-                  onChange={(e) => setBuildLogNote(e.target.value)}
-                  className={styles.input}
-                />
-              </div>
-              <button type="submit" disabled={submittingRole} className={styles.applyBtn}>
-                {submittingRole ? "Saving..." : "Register Role & Build Log"}
-              </button>
-            </form>
-          </div>
+            )}
+            <div className={styles.field}>
+              <label className={styles.label}>Sub-Team / Squad Name *</label>
+              <input className={styles.input} required placeholder="e.g. RoboBee Alpha Soccer Squad" value={subteamName} onChange={(e) => setSubteamName(e.target.value)} />
+            </div>
+            <div className={styles.field}>
+              <label className={styles.label}>Engineering Role</label>
+              <select className={styles.select} value={selectedSubteamRole} onChange={(e) => setSelectedSubteamRole(e.target.value as SubTeamRoleType)}>
+                {SUB_TEAM_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </div>
+            <div className={styles.field}>
+              <label className={styles.label}>Current Build Log / Milestone</label>
+              <input className={styles.input} placeholder="e.g. Calibrated 8-channel IR array & PID" value={buildLogNote} onChange={(e) => setBuildLogNote(e.target.value)} />
+            </div>
+            <button type="submit" className={styles.primaryBtn} disabled={submittingRole}>
+              {submittingRole ? "Saving..." : "Register Role & Build Log"}
+            </button>
+          </form>
 
-          {/* Active Sub-Team Roster Stream */}
+          {/* FIXED WARM-IVORY CONTRAST SUB-TEAM CARDS */}
           <div className={styles.compCard}>
-            <h2 style={{ fontSize: "1.2rem", color: "#27211d", marginBottom: "0.85rem" }}>Active Competition Sub-Teams</h2>
+            <h2 className={styles.sectionTitle}>Active Competition Sub-Teams ({subteamRoster.length})</h2>
             {subteamRoster.length === 0 ? (
-              <p style={{ color: "#6f665e", fontSize: "0.86rem" }}>No sub-team roles logged yet. Register your squad on the left.</p>
+              <div className={styles.emptyState}>No sub-team roles logged yet.</div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
                 {subteamRoster.map((member) => (
                   <div
                     key={member.id}
                     style={{
-                      padding: "0.85rem 1rem",
-                      borderRadius: "10px",
-                      background: "rgba(15, 23, 42, 0.75)",
-                      border: "1px solid rgba(255,255,255,0.08)",
+                      padding: "0.9rem 1rem",
+                      borderRadius: 12,
+                      background: "#faf8f4",
+                      border: "1px solid #e5ded5",
                     }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
-                      <strong style={{ color: "#27211d", fontSize: "0.94rem" }}>{member.subteamName}</strong>
-                      <span style={{
-                        fontSize: "0.7rem",
-                        padding: "0.15rem 0.55rem",
-                        borderRadius: "999px",
-                        background: "rgba(245, 184, 0, 0.14)",
-                        color: "#9c6f18",
-                        border: "1px solid rgba(245, 184, 0, 0.35)",
-                        fontWeight: 700,
-                      }}>
-                        {member.role}
-                      </span>
+                      <strong style={{ color: "#27211d", fontSize: "0.96rem" }}>{member.subteamName}</strong>
+                      <span className={`${styles.badge} ${styles.badgeGold}`}>{member.role}</span>
                     </div>
-                    <div style={{ fontSize: "0.78rem", color: "#6f665e", marginTop: "0.3rem" }}>
-                      Engineer: <strong style={{ color: "#342a27" }}>{member.userName}</strong> · {member.competitionName}{member.segmentName ? ` · ${member.segmentName}` : ""}
+                    <div style={{ fontSize: "0.8rem", color: "#5c534b", marginTop: "0.35rem" }}>
+                      Engineer: <strong style={{ color: "#27211d" }}>{member.userName}</strong> · {member.competitionName}
+                      {member.segmentName ? ` · ${member.segmentName}` : ""}
                     </div>
                     {member.buildLog && (
-                      <div style={{ fontSize: "0.78rem", color: "#10B981", marginTop: "0.35rem", fontFamily: "var(--font-mono)" }}>
+                      <div style={{ fontSize: "0.78rem", color: "#065f46", marginTop: "0.35rem", fontFamily: "var(--font-mono)", fontWeight: 600 }}>
                         ▸ {member.buildLog}
                       </div>
                     )}
@@ -769,110 +657,53 @@ export default function CompetitionsPage() {
       )}
 
       {activeTab === "vault" && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "1.5rem" }}>
-          {/* Add Asset to Project Vault */}
-          <div className={styles.compCard}>
-            <h2 style={{ fontSize: "1.2rem", color: "#27211d", marginBottom: "0.35rem", display: "flex", alignItems: "center", gap: "0.45rem" }}>
-              <PlusCircle size={18} color="#9c6f18" /> Publish to Project Vault
-            </h2>
-            <p style={{ fontSize: "0.82rem", color: "#6f665e", marginBottom: "1rem" }}>
-              Central repository for circuit schematics, GitHub C++/ROS firmware repositories, and 3D CAD (`.step` / `.stl`) files.
-            </p>
-            <form onSubmit={handleAddVaultAsset} style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-              <div>
-                <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Asset Title</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Combat Bot 15kg Weapon ESC Wiring Schematic"
-                  value={vaultTitle}
-                  onChange={(e) => setVaultTitle(e.target.value)}
-                  className={styles.input}
-                />
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Asset Classification</label>
-                  <select
-                    value={vaultType}
-                    onChange={(e) => setVaultType(e.target.value as any)}
-                    className={styles.input}
-                  >
-                    <option value="firmware">Firmware / GitHub Repo</option>
-                    <option value="schematic">Circuit Schematic / PCB</option>
-                    <option value="cad">3D CAD (.STEP / .STL)</option>
-                    <option value="documentation">Engineering Datasheet / Doc</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Revision Tag</label>
-                  <input
-                    type="text"
-                    value={vaultVersion}
-                    onChange={(e) => setVaultVersion(e.target.value)}
-                    placeholder="v1.0"
-                    className={styles.input}
-                  />
-                </div>
-              </div>
-              <div>
-                <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Repository / File URL (GitHub, Onshape, GrabCAD, Drive)</label>
-                <input
-                  type="url"
-                  required
-                  placeholder="https://github.com/robobee-innovators/..."
-                  value={vaultUrl}
-                  onChange={(e) => setVaultUrl(e.target.value)}
-                  className={styles.input}
-                />
-              </div>
-              <div>
-                <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Linked Competition (Optional)</label>
-                <select
-                  value={vaultCompId}
-                  onChange={(e) => { setVaultCompId(e.target.value); setVaultSegmentId(""); }}
-                  className={styles.input}
-                >
-                  <option value="">General Lab R&amp;D</option>
-                  {competitions.map(c => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(330px, 1fr))", gap: "1.25rem" }}>
+          <form className={styles.compCard} onSubmit={handleAddVaultAsset}>
+            <h2 className={styles.sectionTitle}><PlusCircle size={17} color="#9c6f18" /> Publish to Project Vault</h2>
+            <div className={styles.field}>
+              <label className={styles.label}>Asset Title *</label>
+              <input className={styles.input} required placeholder="e.g. Soccer Bot Wiring Schematic" value={vaultTitle} onChange={(e) => setVaultTitle(e.target.value)} />
+            </div>
+            <div className={styles.formGrid2}>
+              <div className={styles.field}>
+                <label className={styles.label}>Type</label>
+                <select className={styles.select} value={vaultType} onChange={(e) => setVaultType(e.target.value as any)}>
+                  <option value="firmware">Firmware / Repo</option>
+                  <option value="schematic">Schematic / PCB</option>
+                  <option value="cad">3D CAD (.STEP / .STL)</option>
+                  <option value="documentation">Datasheet / Doc</option>
                 </select>
               </div>
-              {vaultCompId && (competitions.find((competition) => competition.id === vaultCompId)?.segments?.length ?? 0) > 0 && (
-                <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Competition Segment (Optional)</label>
-                  <select value={vaultSegmentId} onChange={e => setVaultSegmentId(e.target.value)} className={styles.input}>
-                    <option value="">Shared across all segments</option>
-                    {competitions.find((competition) => competition.id === vaultCompId)?.segments?.map((segment: Segment) => (
-                      <option key={segment.id} value={segment.id}>{segment.name}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <div>
-                <label style={{ display: "block", fontSize: "0.78rem", color: "#6f665e", marginBottom: "0.25rem" }}>Release Notes / Pinout Summary</label>
-                <input
-                  type="text"
-                  placeholder="Key changes, MCU target, or print infill specs..."
-                  value={vaultNotes}
-                  onChange={(e) => setVaultNotes(e.target.value)}
-                  className={styles.input}
-                />
+              <div className={styles.field}>
+                <label className={styles.label}>Revision</label>
+                <input className={styles.input} value={vaultVersion} onChange={(e) => setVaultVersion(e.target.value)} />
               </div>
-              <button type="submit" disabled={submittingVault} className={styles.applyBtn}>
-                {submittingVault ? "Publishing..." : "Publish Asset to Vault"}
-              </button>
-            </form>
-          </div>
+            </div>
+            <div className={styles.field}>
+              <label className={styles.label}>Repository / File URL *</label>
+              <input type="url" required className={styles.input} placeholder="https://github.com/..." value={vaultUrl} onChange={(e) => setVaultUrl(e.target.value)} />
+            </div>
+            <div className={styles.field}>
+              <label className={styles.label}>Linked Competition (Optional)</label>
+              <select className={styles.select} value={vaultCompId} onChange={(e) => { setVaultCompId(e.target.value); setVaultSegmentId(""); }}>
+                <option value="">General Lab R&amp;D</option>
+                {competitions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div className={styles.field}>
+              <label className={styles.label}>Release Notes</label>
+              <input className={styles.input} placeholder="Key changes, MCU target, or print specs..." value={vaultNotes} onChange={(e) => setVaultNotes(e.target.value)} />
+            </div>
+            <button type="submit" className={styles.primaryBtn} disabled={submittingVault}>
+              {submittingVault ? "Publishing..." : "Publish Asset to Vault"}
+            </button>
+          </form>
 
-          {/* Project Vault Repository List */}
+          {/* FIXED WARM-IVORY CONTRAST VAULT CARDS */}
           <div className={styles.compCard}>
-            <h2 style={{ fontSize: "1.2rem", color: "#27211d", marginBottom: "0.85rem" }}>Engineering Project Vault</h2>
+            <h2 className={styles.sectionTitle}>Engineering Project Vault ({vaultAssets.length})</h2>
             {vaultAssets.length === 0 ? (
-              <p style={{ color: "#6f665e", fontSize: "0.86rem" }}>
-                No schematics, firmware repos, or 3D CAD files published yet. Add the first engineering asset on the left.
-              </p>
+              <div className={styles.emptyState}>No schematics, firmware repos, or CAD files published yet.</div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
                 {vaultAssets.map((asset) => (
@@ -880,9 +711,9 @@ export default function CompetitionsPage() {
                     key={asset.id}
                     style={{
                       padding: "0.9rem 1rem",
-                      borderRadius: "10px",
-                      background: "rgba(15, 23, 42, 0.78)",
-                      border: "1px solid rgba(255,255,255,0.08)",
+                      borderRadius: 12,
+                      background: "#faf8f4",
+                      border: "1px solid #e5ded5",
                       display: "flex",
                       justifyContent: "space-between",
                       alignItems: "flex-start",
@@ -891,53 +722,16 @@ export default function CompetitionsPage() {
                   >
                     <div>
                       <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
-                        {asset.assetType === "firmware" ? (
-                          <FileCode2 size={16} color="#60A5FA" />
-                        ) : asset.assetType === "cad" ? (
-                          <Box size={16} color="#10B981" />
-                        ) : (
-                          <Cpu size={16} color="#9c6f18" />
-                        )}
+                        {asset.assetType === "firmware" ? <FileCode2 size={15} color="#1d4ed8" /> : asset.assetType === "cad" ? <Box size={15} color="#065f46" /> : <Cpu size={15} color="#9c6f18" />}
                         <strong style={{ color: "#27211d", fontSize: "0.94rem" }}>{asset.title}</strong>
-                        <span style={{
-                          fontSize: "0.68rem",
-                          fontFamily: "var(--font-mono)",
-                          padding: "0.1rem 0.45rem",
-                          borderRadius: "6px",
-                          background: "#f1ece5",
-                          color: "#62544c",
-                        }}>
-                          {asset.version || "v1.0"}
-                        </span>
+                        <span className={`${styles.badge} ${styles.badgeGray}`}>{asset.version || "v1.0"}</span>
                       </div>
-                      <div style={{ fontSize: "0.76rem", color: "#6f665e", marginTop: "0.3rem" }}>
-                        {asset.competitionName}{asset.segmentName ? ` · ${asset.segmentName}` : ""} • Uploaded by {asset.uploadedByName}
+                      <div style={{ fontSize: "0.78rem", color: "#5c534b", marginTop: "0.3rem" }}>
+                        {asset.competitionName} • Uploaded by {asset.uploadedByName}
                       </div>
-                      {asset.notes && (
-                        <div style={{ fontSize: "0.76rem", color: "#64748B", marginTop: "0.2rem" }}>
-                          {asset.notes}
-                        </div>
-                      )}
+                      {asset.notes && <div style={{ fontSize: "0.76rem", color: "#6f665e", marginTop: "0.2rem" }}>{asset.notes}</div>}
                     </div>
-                    <a
-                      href={asset.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "0.3rem",
-                        padding: "0.4rem 0.7rem",
-                        borderRadius: "7px",
-                        background: "rgba(245, 184, 0, 0.14)",
-                        border: "1px solid rgba(245, 184, 0, 0.35)",
-                        color: "#9c6f18",
-                        fontSize: "0.76rem",
-                        fontWeight: 700,
-                        textDecoration: "none",
-                        flexShrink: 0,
-                      }}
-                    >
+                    <a href={asset.url} target="_blank" rel="noopener noreferrer" className={styles.secondaryBtn} style={{ textDecoration: "none", padding: "0.36rem 0.68rem", fontSize: "0.76rem" }}>
                       Open <ExternalLink size={12} />
                     </a>
                   </div>
@@ -948,181 +742,64 @@ export default function CompetitionsPage() {
         </div>
       )}
 
-      {/* DYNAMIC COMPETITION APPLICATION MODAL */}
+      {/* Apply Modal */}
       {applyModal && (
-        <div
-          className={styles.modalOverlay}
-          onClick={() => !applyingSegmentId && setApplyModal(null)}
-        >
-          <div
-            className={styles.modalCard}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="apply-modal-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className={styles.modalHeader}>
+        <div className={styles.overlay} style={{ justifyContent: "center", alignItems: "center" }} onClick={() => !applyingKey && setApplyModal(null)}>
+          <div className={styles.sectionBox} style={{ width: "min(640px, 94vw)", maxHeight: "90vh", overflowY: "auto", boxShadow: "0 20px 55px rgba(0,0,0,0.22)" }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.75rem" }}>
               <div>
-                <h2 id="apply-modal-title" style={{ margin: 0, fontSize: "1.2rem", color: "#27211d" }}>
-                  Apply for {applyModal.comp.name}
-                </h2>
-                <div style={{ marginTop: "0.35rem", display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
-                  <span className={styles.badge} style={{ background: "rgba(112, 38, 58, 0.12)", color: "#70263a" }}>
-                    {applyModal.segment.name}
-                  </span>
-                  <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "#9c6f18" }}>
-                    Fee: {applyModal.segment.fee || 0} BDT
-                  </span>
+                <h2 className={styles.drawerTitle}>Apply — {applyModal.comp.name}</h2>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginTop: "0.3rem", flexWrap: "wrap" }}>
+                  <span className={`${styles.badge} ${styles.badgeMaroon}`}>{applyModal.segment.name}</span>
+                  <span className={styles.segmentCostLine}>{formatCostLine(applyModal.segment)}</span>
                 </div>
               </div>
-              <button
-                type="button"
-                className={styles.modalCloseBtn}
-                onClick={() => setApplyModal(null)}
-                disabled={Boolean(applyingSegmentId)}
-                aria-label="Close application form"
-              >
-                <X size={18} />
-              </button>
+              <button type="button" className={styles.closeBtn} onClick={() => setApplyModal(null)}><X size={16} /></button>
             </div>
 
-            <p style={{ fontSize: "0.83rem", color: "#6f665e", margin: "0 0 1rem 0", lineHeight: 1.45 }}>
-              Please fill in the required participant information for this competition. Profile details have been prefilled where available.
-            </p>
+            {applyFormError && <div className={`${styles.noticeBanner} ${styles.noticeError}`}>{applyFormError}</div>}
 
-            {applyFormError && (
-              <div className={styles.modalError}>{applyFormError}</div>
-            )}
-
-            <form onSubmit={handleConfirmApply}>
-              <div className={styles.modalFieldsGrid}>
-                {applyModal.requiredFieldKeys.map((fieldKey) => {
-                  const fieldDef = COMPETITION_FORM_FIELDS.find((f) => f.key === fieldKey);
-                  if (!fieldDef) return null;
-                  const val = applyFormValues[fieldKey] ?? "";
-                  const isWide = fieldDef.type === "textarea";
-
+            <form onSubmit={handleConfirmApply} style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+              <div className={styles.formGrid2}>
+                {applyModal.requiredFieldKeys.map((key) => {
+                  const def = COMPETITION_FORM_FIELDS.find((f) => f.key === key);
+                  if (!def) return null;
                   return (
-                    <div
-                      key={fieldKey}
-                      className={`${styles.modalField} ${isWide ? styles.modalFieldFull : ""}`}
-                    >
-                      <label className={styles.modalLabel}>
-                        {fieldDef.label} <span style={{ color: "#dc2626" }}>*</span>
-                      </label>
-                      {fieldDef.type === "select" ? (
-                        <select
-                          required
-                          value={val}
-                          onChange={(e) =>
-                            setApplyFormValues((prev) => ({ ...prev, [fieldKey]: e.target.value }))
-                          }
-                          className={styles.input}
-                        >
-                          <option value="">Select {fieldDef.label}...</option>
-                          {(fieldDef.options || []).map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
+                    <div key={key} className={styles.field} style={def.type === "textarea" ? { gridColumn: "1 / -1" } : undefined}>
+                      <label className={styles.label}>{def.label} *</label>
+                      {def.type === "select" ? (
+                        <select className={styles.select} required value={applyFormValues[key] || ""} onChange={(e) => setApplyFormValues((p) => ({ ...p, [key]: e.target.value }))}>
+                          <option value="">Select...</option>
+                          {(def.options || []).map((o) => <option key={o} value={o}>{o}</option>)}
                         </select>
-                      ) : fieldDef.type === "textarea" ? (
-                        <textarea
-                          required
-                          rows={3}
-                          placeholder={fieldDef.placeholder}
-                          value={val}
-                          onChange={(e) =>
-                            setApplyFormValues((prev) => ({ ...prev, [fieldKey]: e.target.value }))
-                          }
-                          className={styles.input}
-                        />
+                      ) : def.type === "textarea" ? (
+                        <textarea className={styles.textarea} required rows={2} value={applyFormValues[key] || ""} onChange={(e) => setApplyFormValues((p) => ({ ...p, [key]: e.target.value }))} />
                       ) : (
-                        <input
-                          type={fieldDef.type}
-                          required
-                          placeholder={fieldDef.placeholder}
-                          value={val}
-                          onChange={(e) =>
-                            setApplyFormValues((prev) => ({ ...prev, [fieldKey]: e.target.value }))
-                          }
-                          className={styles.input}
-                        />
+                        <input type={def.type} className={styles.input} required placeholder={def.placeholder} value={applyFormValues[key] || ""} onChange={(e) => setApplyFormValues((p) => ({ ...p, [key]: e.target.value }))} />
                       )}
                     </div>
                   );
                 })}
-
-                {applyModal.customFields.map((cf) => {
-                  const val = applyFormValues[cf.id] ?? "";
-                  const isWide = cf.type === "textarea";
-                  return (
-                    <div
-                      key={cf.id}
-                      className={`${styles.modalField} ${isWide ? styles.modalFieldFull : ""}`}
-                    >
-                      <label className={styles.modalLabel}>
-                        {cf.label} {cf.required && <span style={{ color: "#dc2626" }}>*</span>}
-                      </label>
-                      {cf.type === "select" ? (
-                        <select
-                          required={cf.required}
-                          value={val}
-                          onChange={(e) =>
-                            setApplyFormValues((prev) => ({ ...prev, [cf.id]: e.target.value }))
-                          }
-                          className={styles.input}
-                        >
-                          <option value="">Select {cf.label}...</option>
-                          {(cf.options || []).map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
-                      ) : cf.type === "textarea" ? (
-                        <textarea
-                          required={cf.required}
-                          rows={3}
-                          placeholder={cf.placeholder || `Enter ${cf.label}`}
-                          value={val}
-                          onChange={(e) =>
-                            setApplyFormValues((prev) => ({ ...prev, [cf.id]: e.target.value }))
-                          }
-                          className={styles.input}
-                        />
-                      ) : (
-                        <input
-                          type="text"
-                          required={cf.required}
-                          placeholder={cf.placeholder || `Enter ${cf.label}`}
-                          value={val}
-                          onChange={(e) =>
-                            setApplyFormValues((prev) => ({ ...prev, [cf.id]: e.target.value }))
-                          }
-                          className={styles.input}
-                        />
-                      )}
-                    </div>
-                  );
-                })}
+                {applyModal.customFields.map((cf) => (
+                  <div key={cf.id} className={styles.field} style={cf.type === "textarea" ? { gridColumn: "1 / -1" } : undefined}>
+                    <label className={styles.label}>{cf.label}{cf.required ? " *" : ""}</label>
+                    {cf.type === "select" ? (
+                      <select className={styles.select} required={cf.required} value={applyFormValues[cf.id] || ""} onChange={(e) => setApplyFormValues((p) => ({ ...p, [cf.id]: e.target.value }))}>
+                        <option value="">Select...</option>
+                        {(cf.options || []).map((o) => <option key={o} value={o}>{o}</option>)}
+                      </select>
+                    ) : cf.type === "textarea" ? (
+                      <textarea className={styles.textarea} required={cf.required} rows={2} value={applyFormValues[cf.id] || ""} onChange={(e) => setApplyFormValues((p) => ({ ...p, [cf.id]: e.target.value }))} />
+                    ) : (
+                      <input className={styles.input} required={cf.required} value={applyFormValues[cf.id] || ""} onChange={(e) => setApplyFormValues((p) => ({ ...p, [cf.id]: e.target.value }))} />
+                    )}
+                  </div>
+                ))}
               </div>
-
-              <div className={styles.modalFooter}>
-                <button
-                  type="button"
-                  onClick={() => setApplyModal(null)}
-                  disabled={Boolean(applyingSegmentId)}
-                  className={styles.cancelBtn}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={Boolean(applyingSegmentId)}
-                  className={styles.submitBtn}
-                >
-                  {applyingSegmentId ? "Submitting..." : "Submit Application"}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
+                <button type="button" className={styles.secondaryBtn} onClick={() => setApplyModal(null)}>Cancel</button>
+                <button type="submit" className={styles.primaryBtn} disabled={Boolean(applyingKey)}>
+                  <ClipboardList size={14} /> {applyingKey ? "Submitting..." : "Submit Application"}
                 </button>
               </div>
             </form>

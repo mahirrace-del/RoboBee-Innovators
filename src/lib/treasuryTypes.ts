@@ -112,6 +112,8 @@ export interface LedgerTransaction {
   status: "posted" | "voided";
   void_reason: string | null;
   voided_at: string | null;
+  is_founder_confidential?: boolean;
+  founder_entry_id?: string | null;
   created_by_uid: string;
   created_by_name: string;
   approved_by_name: string | null;
@@ -172,6 +174,7 @@ export interface TreasuryFiscalYear {
 }
 
 export interface TreasuryOverviewPayload {
+  isFounder?: boolean;
   selectedYear: number | "all";
   activeFiscalYear: number;
   fiscalYears: TreasuryFiscalYear[];
@@ -262,3 +265,74 @@ export function formatMonthShort(ym: string | null | undefined): string {
   const date = new Date(Number(y), Number(m) - 1, 1);
   return date.toLocaleDateString("en-US", { month: "short", year: "numeric" });
 }
+
+export type FounderLoanDirection = "founder_to_lab" | "lab_to_founder";
+export type FounderEntryType =
+  | "founder_salary"
+  | "personal_draw"
+  | "loan_to_founder"
+  | "founder_loan_repayment"
+  | "loan_from_founder"
+  | "lab_loan_repayment";
+
+export interface FounderLoan {
+  id: string;
+  direction: FounderLoanDirection;
+  principal_bdt: number;
+  repaid_bdt: number;
+  remaining_bdt: number;
+  status: "open" | "partial" | "settled" | "voided";
+  wallet_id: string;
+  wallet_name?: string;
+  method: string;
+  issued_date: string;
+  title: string;
+  private_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FounderVaultEntry {
+  id: string;
+  entry_type: FounderEntryType;
+  loan_id: string | null;
+  amount_bdt: number;
+  wallet_id: string;
+  wallet_name?: string;
+  method: string;
+  txn_ref: string | null;
+  entry_date: string;
+  fiscal_year: number;
+  title: string;
+  private_note: string | null;
+  status: "posted" | "voided";
+  void_reason: string | null;
+  voided_at: string | null;
+  ledger_transaction_id: string | null;
+  created_at: string;
+}
+
+export interface FounderVaultPayload {
+  summary: {
+    availableLabFundBdt: number;
+    labOwesFounderBdt: number;
+    founderOwesLabBdt: number;
+    ytdSalaryBdt: number;
+    ytdPersonalDrawBdt: number;
+    allTimeSalaryBdt: number;
+    allTimePersonalDrawBdt: number;
+    activeYear: number;
+  };
+  accounts: TreasuryAccount[];
+  loans: FounderLoan[];
+  entries: FounderVaultEntry[];
+}
+
+export const FOUNDER_ENTRY_LABELS: Record<FounderEntryType, string> = {
+  founder_salary: "Founder Salary / Honorarium",
+  personal_draw: "Personal Use / Owner Draw",
+  loan_to_founder: "Borrowed FROM Lab Fund",
+  founder_loan_repayment: "Returned TO Lab Fund",
+  loan_from_founder: "Loan Given TO Lab Fund",
+  lab_loan_repayment: "Lab Repaid Founder",
+};

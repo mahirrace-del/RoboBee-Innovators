@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { useAuth } from "@/context/AuthContext";
+import { useAuth, isFounderOnly } from "@/context/AuthContext";
 import { treasuryFetch } from "@/lib/treasuryClient";
 import {
   formatBdt,
@@ -22,6 +22,7 @@ import { RecordTransactionDrawer } from "@/components/treasury/RecordTransaction
 import { CollectFeeDrawer } from "@/components/treasury/CollectFeeDrawer";
 import { ReceiptLightbox } from "@/components/treasury/ReceiptLightbox";
 import { FiscalYearModal } from "@/components/treasury/FiscalYearModal";
+import { FounderVaultPanel } from "@/components/treasury/FounderVaultPanel";
 import { MemberCommandDrawer, type MemberDrawerTab } from "@/components/members/MemberCommandDrawer";
 import { ResetPasswordModal } from "@/components/members/ResetPasswordModal";
 import styles from "@/components/treasury/treasury-ui.module.css";
@@ -47,11 +48,12 @@ import {
   Lock,
 } from "lucide-react";
 
-type TreasuryTab = "overview" | "matrix" | "ledger" | "approvals";
+type TreasuryTab = "overview" | "matrix" | "ledger" | "approvals" | "founder_vault";
 
 function AdminFinanceContent() {
-  const { role, canManage } = useAuth();
+  const { user, role, canManage } = useAuth();
   const canAccess = role === "admin" || canManage("manage_finance");
+  const isFounderClient = isFounderOnly(user?.email, user?.uid);
   const searchParams = useSearchParams();
 
   const [tab, setTab] = useState<TreasuryTab>(() => {
@@ -59,6 +61,7 @@ function AdminFinanceContent() {
     if (t === "matrix" || t === "ledger" || t === "approvals") return t;
     return "overview";
   });
+  const [showConfidentialLedger, setShowConfidentialLedger] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -116,11 +119,14 @@ function AdminFinanceContent() {
     setError("");
     const yr = overrideYear ?? selectedYear;
     const qs = yr ? `?year=${encodeURIComponent(yr)}` : "";
+    const ledgerQs = showConfidentialLedger && isFounderClient
+      ? `${qs ? `${qs}&` : "?"}includeConfidential=true`
+      : qs;
     try {
       const [ov, mx, ld, subs, cl] = await Promise.all([
         treasuryFetch<TreasuryOverviewPayload>(`/api/treasury/overview${qs}`),
         treasuryFetch<{ months: string[]; rows: BillingMatrixRow[] }>(`/api/treasury/billing-matrix${qs}`),
-        treasuryFetch<{ transactions: LedgerTransaction[] }>(`/api/treasury/ledger${qs}`),
+        treasuryFetch<{ transactions: LedgerTransaction[] }>(`/api/treasury/ledger${ledgerQs}`),
         treasuryFetch<{ submissions: PaymentSubmission[] }>("/api/treasury/submissions?status=pending"),
         treasuryFetch<{ claims: ExpenseClaim[] }>("/api/treasury/claims?scope=all&status=pending"),
       ]);
@@ -145,7 +151,7 @@ function AdminFinanceContent() {
     } finally {
       setLoading(false);
     }
-  }, [canAccess, selectedYear, generateMonthKey]);
+  }, [canAccess, selectedYear, generateMonthKey, showConfidentialLedger, isFounderClient]);
 
   useEffect(() => {
     loadAll();
@@ -439,6 +445,16 @@ function AdminFinanceContent() {
             <span className={`${styles.tabCount} ${styles.tabCountAlert}`}>{overview?.summary.totalPendingApprovals}</span>
           )}
         </button>
+        {isFounderClient && overview?.isFounder && (
+          <button
+            type="button"
+            className={`${styles.tabBtn} ${tab === "founder_vault" ? styles.tabBtnActive : ""}`}
+            style={tab === "founder_vault" ? { color: "#6b0f24", border: "1px solid #d9b9c1" } : undefined}
+            onClick={() => setTab("founder_vault")}
+          >
+            <Lock size={14} /> Founder Vault
+          </button>
+        )}
       </div>
 
       {toast && <div className={`${styles.noticeBanner} ${styles.noticeSuccess}`}>{toast}</div>}
@@ -476,7 +492,9 @@ function AdminFinanceContent() {
               <div key={acc.id} className={styles.kpiCard} style={{ borderLeft: `4px solid ${acc.account_type === "mobile_money" ? "#e2136f" : acc.account_type === "bank" ? "#1d4ed8" : "#9c6f18"}` }}>
                 <span className={styles.kpiLabel}>{acc.name}</span>
                 <span className={styles.kpiValue}>{formatBdt(acc.current_balance_bdt)}</span>
-                <span className={styles.kpiMeta}>{acc.account_number || acc.account_type.replace("_", " ")}</span>
+                <span className={styles.kpiMeta}>
+                  {acc.account_number || (acc.account_type === "mobile_money" ? "Mobile Money" : acc.account_type === "bank" ? "Bank Account" : "Cash Wallet")}
+                </span>
               </div>
             ))}
 
@@ -613,7 +631,7 @@ function AdminFinanceContent() {
                         <strong>{t.title}</strong>
                         <div style={{ fontSize: "0.75rem", color: "#6f665e" }}>{t.category_name || "Transfer"}</div>
                       </td>
-                      <td>{t.account_name}</td>
+                      <td style={{ whiteSpace: "nowrap" }}>{t.account_name}</td>
                       <td style={{ textAlign: "right", fontFamily: "var(--font-mono)", fontWeight: 800, color: t.direction === "income" ? "#065f46" : t.direction === "expense" ? "#b91c1c" : "#1d4ed8" }}>
                         {t.direction === "income" ? "+" : t.direction === "expense" ? "-" : "⇄"} {formatBdt(t.amount_bdt)}
                       </td>
@@ -624,6 +642,8 @@ function AdminFinanceContent() {
             </div>
           </div>
         </>
+      ) : tab === "founder_vault" && isFounderClient && overview?.isFounder ? (
+        <FounderVaultPanel onBalanceChanged={() => loadAll()} />
       ) : tab === "matrix" ? (
         <div className={styles.card}>
           <div className={styles.cardHeader}>
@@ -770,7 +790,16 @@ function AdminFinanceContent() {
         <div className={styles.card}>
           <div className={styles.cardHeader}>
             <h2 className={styles.cardTitle}>Unified Ledger ({filteredLedger.length})</h2>
-            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+              {isFounderClient && overview?.isFounder && (
+                <button
+                  type="button"
+                  className={showConfidentialLedger ? styles.primaryBtn : styles.secondaryBtn}
+                  onClick={() => setShowConfidentialLedger((v) => !v)}
+                >
+                  <Lock size={13} /> {showConfidentialLedger ? "Showing Founder Entries" : "Show Founder Entries"}
+                </button>
+              )}
               <button type="button" className={styles.secondaryBtn} onClick={handleExportCsv}>
                 <Download size={14} /> Export CSV
               </button>
@@ -782,6 +811,7 @@ function AdminFinanceContent() {
                     periodLabel: ledgerMonth ? `${periodLabel} — ${formatMonthShort(ledgerMonth)}` : periodLabel,
                     accounts: overview?.accounts || [],
                     transactions: filteredLedger,
+                    includeConfidential: false,
                   })
                 }
               >
@@ -820,7 +850,7 @@ function AdminFinanceContent() {
               ))}
             </select>
             <input type="month" className={styles.input} style={{ width: 165 }} value={ledgerMonth} onChange={(e) => setLedgerMonth(e.target.value)} />
-            <select className={styles.select} style={{ width: 125 }} value={ledgerStatus} onChange={(e) => setLedgerStatus(e.target.value)}>
+            <select className={styles.select} style={{ width: 138, whiteSpace: "nowrap" }} value={ledgerStatus} onChange={(e) => setLedgerStatus(e.target.value)}>
               <option value="all">All Status</option>
               <option value="posted">Posted</option>
               <option value="voided">Voided</option>
@@ -859,7 +889,7 @@ function AdminFinanceContent() {
                         <div style={{ fontSize: "0.73rem", color: "#b91c1c" }}>Void reason: {t.void_reason}</div>
                       )}
                     </td>
-                    <td>{t.account_name}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>{t.account_name}</td>
                     <td>
                       <span className={`${styles.badge} ${t.status === "posted" ? styles.badgeGreen : styles.badgeGray}`}>
                         {t.status}

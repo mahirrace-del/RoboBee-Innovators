@@ -17,11 +17,36 @@ const MASTER_ADMIN_UIDS = [
   "LFfKFwMtLlOME2g39Foevsiq4c93",
 ];
 
+const FOUNDER_ONLY_EMAILS = [
+  "mahir.race@gmail.com",
+  "race.mahir@gmail.com",
+  "rest.mahir@gmail.com",
+];
+
+const FOUNDER_ONLY_UIDS = [
+  "GthIHbqOqvbDpvmEwQVkAq5T6fA2",
+  "C2OOIbUqumPNFx6GS42eD40380V2",
+];
+
 export const isMasterAdmin = (email?: string | null, uid?: string | null) => {
   const normEmail = (email || "").toLowerCase().trim();
   return (
     MASTER_ADMIN_EMAILS.includes(normEmail) ||
     (Boolean(uid) && MASTER_ADMIN_UIDS.includes(uid!))
+  );
+};
+
+/**
+ * Strictly matches ONLY Founder Mostakim Rahman Mahir's personal identity.
+ * Explicitly excludes service/agent accounts, delegated staff, and any other admins.
+ */
+export const isFounderOnly = (email?: string | null, uid?: string | null) => {
+  const normEmail = (email || "").toLowerCase().trim();
+  if (normEmail === "robobee.agent@robobeeinnovators.org") return false;
+  if (uid === "LFfKFwMtLlOME2g39Foevsiq4c93") return false;
+  return (
+    FOUNDER_ONLY_EMAILS.includes(normEmail) ||
+    (Boolean(uid) && FOUNDER_ONLY_UIDS.includes(uid!))
   );
 };
 
