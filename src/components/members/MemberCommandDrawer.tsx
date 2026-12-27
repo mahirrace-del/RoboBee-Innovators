@@ -460,34 +460,18 @@ export function MemberCommandDrawer({
     if (!taskTitle.trim() || !member?.email) return;
     setAssigningTask(true);
     try {
-      const { supabase } = await import("@/lib/supabase");
-      const { notifyTaskAssigned } = await import("@/lib/notifications");
-      const { data: inserted, error: insErr } = await supabase
-        .from("tasks")
-        .insert({
+      await treasuryFetch("/api/tasks", {
+        method: "POST",
+        body: JSON.stringify({
           title: taskTitle.trim(),
           description: taskDesc.trim() || "Assigned via Member Command Center",
-          assigned_to: member.email,
-          assigned_to_name: member.name,
-          assigned_to_emails: [member.email],
-          assigned_by: currentUser?.email || "Admin",
-          status: "pending",
-          stage: "backlog",
+          assignedToEmails: [member.email],
+          assignedMembers: [{ id: memberUid, name: member.name || member.email, email: member.email }],
           priority: "Medium",
-          source: "portal",
-        })
-        .select("id")
-        .single();
-      if (insErr) throw insErr;
-
-      await notifyTaskAssigned({
-        taskId: inserted.id,
-        taskTitle: taskTitle.trim(),
-        priority: "Medium",
-        assignedToEmails: [member.email],
-        assignedMembers: [{ name: member.name || member.email, email: member.email }],
-        assignedByEmail: currentUser?.email || undefined,
-      }).catch(() => {});
+          stage: "backlog",
+          source: "member_drawer",
+        }),
+      });
 
       setTaskTitle("");
       setTaskDesc("");

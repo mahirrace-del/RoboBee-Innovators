@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "./supabase";
-import { notifyTaskAssigned, createNotification } from "./notifications";
+import { notifyTaskAssigned } from "./notifications";
+import { normalizeTaskStage } from "./taskTypes";
 
 export interface AssignTaskInput {
   title: string;
@@ -20,9 +21,9 @@ export interface AssignTaskInput {
  * Assigns a task in Supabase and triggers real-time in-portal notifications.
  */
 export async function opAssignTask(input: AssignTaskInput) {
-  const stage = input.stage || "in_progress";
+  const stage = normalizeTaskStage(input.stage || "in_progress");
   const priority = input.priority || "High";
-  const status = stage === "done" ? "completed" : "pending";
+  const status = stage === "completed" ? "completed" : "pending";
 
   const taskPayload = {
     title: input.title.trim(),
@@ -73,9 +74,10 @@ export async function opAssignTask(input: AssignTaskInput) {
  */
 export async function opUpdateTaskStage(
   taskIdentifier: string,
-  newStage: "backlog" | "discussion" | "in_progress" | "review" | "done",
+  newStage: "backlog" | "discussion" | "in_progress" | "review" | "done" | "in_discussion" | "in_review" | "completed",
   statusNotes?: string
 ) {
+  const canonicalStage = normalizeTaskStage(newStage);
   // 1. Try finding by ID
   let { data: task } = await supabaseAdmin
     .from("tasks")
@@ -100,12 +102,14 @@ export async function opUpdateTaskStage(
     throw new Error(`Task "${taskIdentifier}" not found on the sprint board.`);
   }
 
-  const newStatus = newStage === "done" ? "completed" : "pending";
+  const newStatus = canonicalStage === "completed" ? "completed" : canonicalStage === "in_discussion" ? "in_discussion" : "pending";
   const { data: updated, error } = await supabaseAdmin
     .from("tasks")
     .update({
-      stage: newStage,
+      stage: canonicalStage,
       status: newStatus,
+      updated_at: new Date().toISOString(),
+      ...(canonicalStage === "completed" ? { completed_at: new Date().toISOString() } : {}),
       ...(statusNotes ? { description: `${statusNotes}` } : {}),
     })
     .eq("id", task.id)

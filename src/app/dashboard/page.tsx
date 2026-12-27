@@ -106,14 +106,14 @@ export default function DashboardOverview() {
       () => {}
     );
 
-    // 2. Tasks
-    const unsubTasks = onSnapshot(
-      collection(db, "tasks"),
-      (snap) => {
-        setAllTasks(snap.docs.map((d) => normalizeTask({ id: d.id, ...d.data() })));
-      },
-      () => {}
-    );
+    // 2. Tasks (unified Supabase server API)
+    treasuryFetch<{ tasks: any[] }>("/api/tasks")
+      .then((res) => {
+        if (!cancelled) {
+          setAllTasks((res.tasks || []).map((t) => normalizeTask(t)));
+        }
+      })
+      .catch(() => {});
 
     // 3. Hardware Checkouts
     const unsubCheckouts = onSnapshot(
@@ -236,7 +236,6 @@ export default function DashboardOverview() {
     return () => {
       cancelled = true;
       unsubLab();
-      unsubTasks();
       unsubCheckouts();
       unsubInventory();
       unsubComps();

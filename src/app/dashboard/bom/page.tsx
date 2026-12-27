@@ -86,13 +86,16 @@ function BomStudioContent() {
   const [mktEstPrice, setMktEstPrice] = useState("");
   const [mktNotes, setMktNotes] = useState("");
 
-  // New BOM Modal
-  const [newBomOpen, setNewBomOpen] = useState(false);
-  const [nbTitle, setNbTitle] = useState("");
+  // New BOM Modal (supports deep-link ?new=1&taskId=...&taskTitle=...&competitionId=...)
+  const qNew = searchParams.get("new") === "1";
+  const qTaskId = searchParams.get("taskId") || "";
+  const qTaskTitle = searchParams.get("taskTitle") || "";
+  const [newBomOpen, setNewBomOpen] = useState(qNew);
+  const [nbTitle, setNbTitle] = useState(qTaskTitle ? `${qTaskTitle} BOM` : "");
   const [nbFunding, setNbFunding] = useState<BomFundingSource>(initialCompFilter ? "competition" : "lab");
   const [nbCompId, setNbCompId] = useState(initialCompFilter);
   const [nbSegmentId, setNbSegmentId] = useState("");
-  const [nbTaskId, setNbTaskId] = useState("");
+  const [nbTaskId, setNbTaskId] = useState(qTaskId);
   const [nbNotes, setNbNotes] = useState("");
   const [creatingBom, setCreatingBom] = useState(false);
 
@@ -178,15 +181,16 @@ function BomStudioContent() {
     const uComp = onSnapshot(collection(db, "competitions"), (snap) => {
       setCompetitions(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })));
     });
-    const uTask = onSnapshot(collection(db, "tasks"), (snap) => {
-      setTasks(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })));
-    });
+    if (user) {
+      treasuryFetch<{ tasks: any[] }>("/api/tasks")
+        .then((res) => setTasks(res.tasks || []))
+        .catch(() => {});
+    }
     return () => {
       uInv();
       uComp();
-      uTask();
     };
-  }, []);
+  }, [user]);
 
   const filteredBoms = useMemo(() => {
     return boms.filter((b) => {

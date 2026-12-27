@@ -1,1418 +1,853 @@
 "use client";
 
-import { useAuth } from "@/context/AuthContext";
-import { db } from "@/lib/firebase";
-import { supabase } from "@/lib/supabase";
-import {
-  collection,
-  query,
-  onSnapshot,
-  doc,
-  addDoc,
-  updateDoc,
-  deleteDoc,
-  serverTimestamp,
-  orderBy,
-  increment,
-} from "firebase/firestore";
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { collection, onSnapshot } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { useAuth } from "@/context/AuthContext";
+import { treasuryFetch } from "@/lib/treasuryClient";
+import { formatBdt } from "@/lib/treasuryTypes";
+import { normalizeInventoryItem, type RelationalInventoryItem } from "@/lib/portalRelations";
+import type { BomsPayload, ProjectBom } from "@/lib/bomTypes";
+import {
+  BOARD_STAGES,
+  getDueDateMeta,
+  getTaskProgressPct,
+  STAGE_LABELS,
+  stripPlainExcerpt,
+  type CanonicalTaskStage,
+  type SprintTask,
+  type TaskPriorityLevel,
+  type TasksPayload,
+  type TasksStats,
+} from "@/lib/taskTypes";
 import styles from "./tasks.module.css";
 import {
   CheckSquare,
-  Trophy,
-  Cpu,
-  Columns,
-  GanttChart,
   Plus,
-  Calendar,
-  User as UserIcon,
-  Users,
-  CheckCircle2,
-  ArrowRight,
-  Dices,
-  X,
-  Check,
+  Columns,
+  List,
+  GanttChart,
   Search,
-  Sparkles,
-  Shield,
-  Pencil,
-  Trash2,
-  Bell,
+  X,
+  Calendar,
   Layers,
+  MessageSquare,
+  Cpu,
+  Trash2,
+  Pencil,
+  Copy,
+  Check,
+  ArrowRight,
   ExternalLink,
+  Users,
+  Trophy,
 } from "lucide-react";
-import {
-  normalizeTask,
-  normalizeInventoryItem,
-  RelationalTask,
-  RelationalInventoryItem,
-  TaskStatusStage,
-  TaskPriority,
-} from "@/lib/portalRelations";
-import {
-  notifyTaskAssigned,
-  notifyTaskStageChanged,
-  notifyTaskUpdated,
-  notifyTaskDeleted,
-} from "@/lib/notifications";
 
-const KANBAN_COLUMNS: Array<{
-  stage: TaskStatusStage;
-  title: string;
-  color: string;
-}> = [
-  { stage: "backlog", title: "Backlog", color: "#6f665e" },
-  { stage: "in_progress", title: "In Progress", color: "#9c6f18" },
-  { stage: "in_review", title: "In Review", color: "#06B6D4" },
-  { stage: "completed", title: "Completed", color: "#10B981" },
-];
+type ViewMode = "board" | "list" | "timeline";
+
+function priorityClass(priority: TaskPriorityLevel): string {
+  if (priority === "Critical") return styles.pCritical;
+  if (priority === "High") return styles.pHigh;
+  if (priority === "Low") return styles.pLow;
+  return styles.pMedium;
+}
+
+function dueClass(tone?: "overdue" | "soon" | "normal" | "done"): string {
+  if (tone === "overdue") return styles.dueOverdue;
+  if (tone === "soon") return styles.dueSoon;
+  if (tone === "done") return styles.dueDone;
+  return styles.dueNormal;
+}
+
+function nextStageOf(stage: CanonicalTaskStage): { stage: CanonicalTaskStage; label: string } | null {
+  if (stage === "backlog") return { stage: "in_progress", label: "Start" };
+  if (stage === "in_progress") return { stage: "in_review", label: "Review" };
+  if (stage === "in_review") return { stage: "completed", label: "Done" };
+  return null;
+}
 
 export default function TasksPage() {
-  const { user, role } = useAuth();
-  const [tasks, setTasks] = useState<RelationalTask[]>([]);
-  const [members, setMembers] = useState<any[]>([]);
+  const { user, role, canManage } = useAuth();
+  const isManager =
+    role === "admin" ||
+    canManage("manage_members") ||
+    canManage("manage_competitions") ||
+    canManage("manage_store");
+
+  const [tasks, setTasks] = useState<SprintTask[]>([]);
+  const [stats, setStats] = useState<TasksStats>({
+    total: 0,
+    backlog: 0,
+    inProgress: 0,
+    inReview: 0,
+    completed: 0,
+    overdue: 0,
+  });
+  const [loading, setLoading] = useState(true);
+
   const [competitions, setCompetitions] = useState<any[]>([]);
   const [subteams, setSubteams] = useState<any[]>([]);
   const [inventory, setInventory] = useState<RelationalInventoryItem[]>([]);
+  const [members, setMembers] = useState<Array<{ id: string; name: string; email: string; role: string; roleTitle?: string }>>([]);
+  const [boms, setBoms] = useState<ProjectBom[]>([]);
 
-  // View Mode: Kanban vs Gantt Milestone Timeline
-  const [viewMode, setViewMode] = useState<"kanban" | "gantt">("kanban");
-  const [selectedCompetitionFilter, setSelectedCompetitionFilter] = useState<string>("ALL");
-  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  // View & Filters
+  const [viewMode, setViewMode] = useState<ViewMode>("board");
+  const [search, setSearch] = useState("");
+  const [onlyMine, setOnlyMine] = useState(false);
+  const [compFilter, setCompFilter] = useState("ALL");
+  const [priorityFilter, setPriorityFilter] = useState("ALL");
+  const [assigneeFilter, setAssigneeFilter] = useState("ALL");
 
-  // Create Task Form State
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  
-  // Multi-Member Assignment State
-  const [selectedMemberEmails, setSelectedMemberEmails] = useState<string[]>([]);
-  const [isGeneralTask, setIsGeneralTask] = useState(false);
-  const [memberSearchQuery, setMemberSearchQuery] = useState("");
-  const [randomNotice, setRandomNotice] = useState<string | null>(null);
+  // Drag & Drop state
+  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [dropStage, setDropStage] = useState<CanonicalTaskStage | null>(null);
 
-  const [priority, setPriority] = useState<TaskPriority>("Medium");
-  const [dueDate, setDueDate] = useState("");
-  const [competitionId, setCompetitionId] = useState("");
-  const [reservePartId, setReservePartId] = useState("");
-  const [reserveQty, setReserveQty] = useState(1);
-  const [autoReserveStock, setAutoReserveStock] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  // Toast
+  const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
+  const flash = useCallback((text: string, error = false) => {
+    setToast({ text, error });
+    setTimeout(() => setToast(null), 3500);
+  }, []);
 
-  // Edit Task State
-  const [editingTask, setEditingTask] = useState<RelationalTask | null>(null);
-  const [editTitle, setEditTitle] = useState("");
-  const [editDescription, setEditDescription] = useState("");
-  const [editPriority, setEditPriority] = useState<TaskPriority>("Medium");
-  const [editDueDate, setEditDueDate] = useState("");
-  const [editSelectedMemberEmails, setEditSelectedMemberEmails] = useState<string[]>([]);
-  const [editIsGeneralTask, setEditIsGeneralTask] = useState(false);
-  const [isUpdating, setIsUpdating] = useState(false);
+  // Create Task Modal
+  const [createOpen, setCreateOpen] = useState(false);
+  const [cTitle, setCTitle] = useState("");
+  const [cDesc, setCDesc] = useState("");
+  const [cPriority, setCPriority] = useState<TaskPriorityLevel>("Medium");
+  const [cDueDate, setCDueDate] = useState("");
+  const [cCompId, setCCompId] = useState("");
+  const [cSegmentId, setCSegmentId] = useState("");
+  const [cBomId, setCBomId] = useState("");
+  const [cChecklistText, setCChecklistText] = useState("");
+  const [cIsGeneral, setCIsGeneral] = useState(false);
+  const [cSelectedEmails, setCSelectedEmails] = useState<string[]>([]);
+  const [cMemberSearch, setCMemberSearch] = useState("");
+  const [cReservePartId, setCReservePartId] = useState("");
+  const [cReserveQty, setCReserveQty] = useState(1);
+  const [cAutoReserve, setCAutoReserve] = useState(true);
+  const [creating, setCreating] = useState(false);
 
-  // Task Detail & Queries Modal State (Click any compact card to view full details & post queries)
-  const [viewingTask, setViewingTask] = useState<RelationalTask | null>(null);
-  const [newQueryText, setNewQueryText] = useState("");
-  const [isPostingQuery, setIsPostingQuery] = useState(false);
+  // Slide-Over Task Command Drawer
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [newSubtaskTitle, setNewSubtaskTitle] = useState("");
+  const [newCommentBody, setNewCommentBody] = useState("");
+  const [copiedDesc, setCopiedDesc] = useState(false);
+
+  // Edit mode inside Drawer
+  const [isEditingDrawer, setIsEditingDrawer] = useState(false);
+  const [eTitle, setETitle] = useState("");
+  const [eDesc, setEDesc] = useState("");
+  const [ePriority, setEPriority] = useState<TaskPriorityLevel>("Medium");
+  const [eDueDate, setEDueDate] = useState("");
+  const [eCompId, setECompId] = useState("");
+  const [eSegmentId, setESegmentId] = useState("");
+  const [eBomId, setEBomId] = useState("");
+  const [eIsGeneral, setEIsGeneral] = useState(false);
+  const [eSelectedEmails, setESelectedEmails] = useState<string[]>([]);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const loadTasks = useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await treasuryFetch<TasksPayload>("/api/tasks");
+      setTasks(res.tasks || []);
+      setStats(
+        res.stats || { total: 0, backlog: 0, inProgress: 0, inReview: 0, completed: 0, overdue: 0 }
+      );
+    } catch (err: any) {
+      flash(err?.message || "Failed to load tasks.", true);
+    } finally {
+      setLoading(false);
+    }
+  }, [user, flash]);
 
   useEffect(() => {
-    let firestoreTasks: RelationalTask[] = [];
-    let supabaseTasks: RelationalTask[] = [];
+    loadTasks();
+  }, [loadTasks]);
 
-    const mergeAndSetTasks = () => {
-      const combined = [...supabaseTasks, ...firestoreTasks];
-      const seen = new Set<string>();
-      const unique = combined.filter((t) => {
-        if (!t.id || seen.has(t.id)) return false;
-        seen.add(t.id);
-        return true;
-      });
+  useEffect(() => {
+    if (!user) return;
+    treasuryFetch<BomsPayload>("/api/boms")
+      .then((res) => setBoms(res.boms || []))
+      .catch(() => {});
 
-      const userEmail = user?.email?.toLowerCase() || "";
-      const taskData = unique.filter((t) => {
-        // Hide unconfirmed ongoing WhatsApp discussions from the Sprint Board (they live in the Messaging Summary Panel until finalized)
-        if (t.stage === "in_discussion" || t.status === "in_discussion") return false;
-        // Always display all confirmed tasks if admin or viewing portal
-        if (!user || role === "admin" || !role) return true;
-        if (t.assignedTo === "GENERAL") return true;
-        if (t.assignedTo?.toLowerCase() === userEmail) return true;
-        if (
-          t.assignedToEmails?.some(
-            (e) => e.toLowerCase() === userEmail || e === "GENERAL"
-          )
-        ) {
-          return true;
+    const uComp = onSnapshot(collection(db, "competitions"), (snap) => {
+      setCompetitions(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })));
+    }, () => {});
+    const uSub = onSnapshot(collection(db, "competition_subteams"), (snap) => {
+      setSubteams(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })));
+    }, () => {});
+    const uInv = onSnapshot(collection(db, "inventory"), (snap) => {
+      setInventory(snap.docs.map((d) => normalizeInventoryItem({ id: d.id, ...d.data() })));
+    }, () => {});
+
+    let uUsers = () => {};
+    if (isManager) {
+      uUsers = onSnapshot(collection(db, "users"), (snap) => {
+        const seen = new Set<string>();
+        const clean: Array<{ id: string; name: string; email: string; role: string; roleTitle?: string }> = [];
+        const sortedDocs = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as any) }))
+          .filter((u) => u.role !== "pending" && u.role !== "declined" && u.email)
+          .sort((a, b) => (a.role === "admin" ? -1 : 1) - (b.role === "admin" ? -1 : 1));
+        for (const u of sortedDocs) {
+          const email = String(u.email).trim().toLowerCase();
+          if (seen.has(email)) continue;
+          seen.add(email);
+          clean.push({
+            id: u.id,
+            name: String(u.name || u.displayName || email.split("@")[0]).trim(),
+            email,
+            role: String(u.role || "member"),
+            roleTitle: u.roleTitle || undefined,
+          });
         }
-        if (typeof t.assignedTo === "string" && t.assignedTo.toLowerCase().includes(userEmail)) {
-          return true;
-        }
-        return false;
-      });
-
-      setTasks(taskData);
-    };
-
-    // 1. Fetch live tasks from Supabase (runs immediately)
-    const fetchSupabaseTasks = async () => {
-      try {
-        const { data, error } = await supabase
-          .from("tasks")
-          .select("*")
-          .order("created_at", { ascending: false });
-
-        if (!error && data) {
-          supabaseTasks = data.map((d: any) => normalizeTask(d));
-          mergeAndSetTasks();
-        }
-      } catch (err) {
-        console.warn("Supabase tasks fetch error:", err);
-      }
-    };
-
-    fetchSupabaseTasks();
-
-    // Real-time subscription to Supabase tasks
-    const channel = supabase
-      .channel("tasks-supabase-sync")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "tasks" },
-        () => {
-          fetchSupabaseTasks();
-        }
-      )
-      .subscribe();
-
-    // 2. Fetch live tasks from Firestore (if user is authenticated)
-    let unsubscribeFirestore = () => {};
-    if (user) {
-      const q = query(collection(db, "tasks"), orderBy("createdAt", "desc"));
-      unsubscribeFirestore = onSnapshot(
-        q,
-        (snapshot) => {
-          firestoreTasks = snapshot.docs.map((d) =>
-            normalizeTask({ id: d.id, ...d.data() })
-          );
-          mergeAndSetTasks();
-        },
-        (error) => {
-          console.error("Error fetching firestore tasks:", error);
-        }
-      );
+        clean.sort((a, b) => a.name.localeCompare(b.name));
+        setMembers(clean);
+      }, () => {});
     }
 
     return () => {
-      unsubscribeFirestore();
-      supabase.removeChannel(channel);
+      uComp();
+      uSub();
+      uInv();
+      uUsers();
     };
-  }, [user, role]);
+  }, [user, isManager]);
 
-  // Fetch relational entities: Competitions, Subteams, Inventory, Members
+  // Close drawer/modal on Escape
   useEffect(() => {
-    const unsubComps = onSnapshot(
-      collection(db, "competitions"),
-      (snap) => {
-        setCompetitions(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      },
-      () => {}
-    );
-
-    const unsubSubteams = onSnapshot(
-      collection(db, "competition_subteams"),
-      (snap) => {
-        setSubteams(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      },
-      () => {}
-    );
-
-    const unsubInv = onSnapshot(
-      collection(db, "inventory"),
-      (snap) => {
-        setInventory(
-          snap.docs.map((d) => normalizeInventoryItem({ id: d.id, ...d.data() }))
-        );
-      },
-      () => {}
-    );
-
-    let unsubUsers = () => {};
-    if (role === "admin") {
-      unsubUsers = onSnapshot(
-        collection(db, "users"),
-        (snapshot) => {
-          const usersData = snapshot.docs.map((d) => ({
-            id: d.id,
-            ...d.data(),
-          })) as any[];
-          setMembers(usersData.filter((u) => u.role !== "pending" && u.email));
-        },
-        () => {}
-      );
-    }
-
-    return () => {
-      unsubComps();
-      unsubSubteams();
-      unsubInv();
-      unsubUsers();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (createOpen) setCreateOpen(false);
+        else if (activeTaskId) {
+          setActiveTaskId(null);
+          setIsEditingDrawer(false);
+        }
+      }
     };
-  }, [role]);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [createOpen, activeTaskId]);
 
-  // Derived Squad / Team Presets for 1-Click Assignment
-  const squadPresets = useMemo(() => {
-    const list: Array<{ label: string; groupName: string; emails: string[] }> = [];
+  const activeTask = useMemo(
+    () => tasks.find((t) => t.id === activeTaskId) || null,
+    [tasks, activeTaskId]
+  );
 
-    // 1. Group by competition subteams
-    const subteamMap = new Map<string, { label: string; groupName: string; emails: string[] }>();
-    subteams.forEach((st) => {
-      const comp = competitions.find((c) => c.id === st.competitionId);
-      const compTitle = comp ? comp.name : st.competitionName || "Competition";
-      const key = `${compTitle}: ${st.subteamName || st.role || "Squad"}`;
-
-      if (!subteamMap.has(key)) {
-        subteamMap.set(key, {
-          label: key,
-          groupName: `${compTitle} Squad`,
-          emails: [],
-        });
-      }
-      if (st.memberEmail && !subteamMap.get(key)!.emails.includes(st.memberEmail)) {
-        subteamMap.get(key)!.emails.push(st.memberEmail);
-      }
-    });
-    subteamMap.forEach((val) => {
-      if (val.emails.length > 0) list.push(val);
-    });
-
-    // 2. Role squads: Admins & Mentors
-    const adminEmails = members
-      .filter((m) => m.role === "admin")
-      .map((m) => m.email);
-    if (adminEmails.length > 0) {
-      list.push({
-        label: `🛡️ Lead Mentors & Admins (${adminEmails.length})`,
-        groupName: "Leadership",
-        emails: adminEmails,
-      });
-    }
-
-    // 3. Regular Members
-    const regularEmails = members
-      .filter((m) => m.role === "member")
-      .map((m) => m.email);
-    if (regularEmails.length > 0) {
-      list.push({
-        label: `🎓 All Registered Members (${regularEmails.length})`,
-        groupName: "General Squad",
-        emails: regularEmails,
-      });
-    }
-
-    return list;
-  }, [subteams, competitions, members]);
-
-  // Filtered members list based on search query
-  const filteredMemberList = useMemo(() => {
-    if (!memberSearchQuery.trim()) return members;
-    const q = memberSearchQuery.toLowerCase();
-    return members.filter(
-      (m) =>
-        (m.name || "").toLowerCase().includes(q) ||
-        (m.username || "").toLowerCase().includes(q) ||
-        (m.email || "").toLowerCase().includes(q) ||
-        (m.role || "").toLowerCase().includes(q)
-    );
-  }, [members, memberSearchQuery]);
-
-  // Selection Handler: Toggle individual member
-  const handleToggleMember = (email: string) => {
-    setIsGeneralTask(false);
-    setSelectedMemberEmails((prev) =>
-      prev.includes(email) ? prev.filter((e) => e !== email) : [...prev, email]
-    );
-  };
-
-  // Selection Handler: Select General (All Members)
-  const handleSelectGeneral = () => {
-    setIsGeneralTask(true);
-    setSelectedMemberEmails(["GENERAL"]);
-    setRandomNotice("Selected: 📢 Open Task (All Members)");
-    setTimeout(() => setRandomNotice(null), 3000);
-  };
-
-  // Selection Handler: Select a Team / Squad preset
-  const handleSelectSquadPreset = (presetKey: string) => {
-    if (!presetKey) return;
-    const found = squadPresets.find((p) => p.label === presetKey);
-    if (found) {
-      setIsGeneralTask(false);
-      setSelectedMemberEmails(found.emails);
-      setRandomNotice(`Selected squad: ${found.label}`);
-      setTimeout(() => setRandomNotice(null), 3500);
-    }
-  };
-
-  // Selection Handler: Randomly pick N members
-  const handlePickRandom = (count: number) => {
-    const pool = members.filter((m) => m.email && m.role !== "pending");
-    if (pool.length === 0) return;
-
-    // Shuffle array using Fisher-Yates
-    const shuffled = [...pool];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
-
-    const picked = shuffled.slice(0, Math.min(count, shuffled.length));
-    const pickedEmails = picked.map((m) => m.email);
-
-    setIsGeneralTask(false);
-    setSelectedMemberEmails(pickedEmails);
-
-    const names = picked
-      .map((p) => p.name || p.username || p.email.split("@")[0])
-      .join(", ");
-    setRandomNotice(`🎲 Randomly selected ${picked.length} member(s): ${names}`);
-    setTimeout(() => setRandomNotice(null), 4500);
-  };
-
-  // Selection Handler: Clear all
-  const handleClearMembers = () => {
-    setIsGeneralTask(false);
-    setSelectedMemberEmails([]);
-    setRandomNotice(null);
-  };
-
-  // Selected members objects for chip display
-  const selectedMembersList = useMemo(() => {
-    if (isGeneralTask || selectedMemberEmails.includes("GENERAL")) {
-      return [];
-    }
-    return members.filter((m) => selectedMemberEmails.includes(m.email));
-  }, [members, selectedMemberEmails, isGeneralTask]);
-
-  // Form Submission: Create Task
-  const handleCreateTask = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim() || !description.trim()) return;
-
-    if (!isGeneralTask && selectedMemberEmails.length === 0) {
-      alert("Please assign at least one member or select 'General (All Members)'.");
-      return;
-    }
-
-    setIsSubmitting(true);
-
-    try {
-      const selectedComp = competitions.find((c) => c.id === competitionId);
-      const selectedPart = inventory.find((i) => i.id === reservePartId);
-      const reservedParts = [];
-
-      // Determine assignment values
-      const isGeneral = isGeneralTask || selectedMemberEmails.includes("GENERAL");
-
-      const assignedToEmails = isGeneral ? ["GENERAL"] : [...selectedMemberEmails];
-
-      const assignedTo = isGeneral
-        ? "GENERAL"
-        : selectedMembersList.length === 1
-        ? selectedMembersList[0].email
-        : selectedMembersList.map((m) => m.email).join(", ");
-
-      const assignedToName = isGeneral
-        ? "All Members (Open Task)"
-        : selectedMembersList.length === 1
-        ? selectedMembersList[0].name || selectedMembersList[0].username || selectedMembersList[0].email
-        : `${selectedMembersList.length} Members (${selectedMembersList
-            .map((m) => m.name || m.username || m.email.split("@")[0])
-            .join(", ")})`;
-
-      const assignedMembers = isGeneral
-        ? []
-        : selectedMembersList.map((m) => ({
-            id: m.id || "",
-            name: m.name || m.username || m.email,
-            email: m.email,
-            username: m.username || "",
-          }));
-
-      // If hardware part is attached and auto-reserve is enabled, reserve stock in Checkouts
-      if (selectedPart && reserveQty > 0) {
-        let checkoutDocId: string | undefined;
-        if (autoReserveStock && selectedPart.quantity >= reserveQty) {
-          await updateDoc(doc(db, "inventory", selectedPart.id), {
-            quantity: increment(-reserveQty),
-          });
-
-          const primaryAssignee = selectedMembersList[0];
-          const chkRef = await addDoc(collection(db, "checkouts"), {
-            partId: selectedPart.id,
-            partName: selectedPart.name,
-            category: selectedPart.category || "General",
-            quantity: reserveQty,
-            checkedOutBy: isGeneral ? user?.email : assignedTo,
-            userId: primaryAssignee?.id || user?.uid,
-            userName: isGeneral
-              ? "Open Team Task"
-              : primaryAssignee?.name || assignedToName,
-            checkedOutAt: serverTimestamp(),
-            expectedReturnDate: dueDate || undefined,
-            status: "Checked Out",
-            competitionId: selectedComp?.id || null,
-            competitionName: selectedComp?.name || null,
-            taskTitle: title.trim(),
-            notes: `Auto-reserved for Task: ${title.trim()} (${assignedToName})`,
-          });
-          checkoutDocId = chkRef.id;
-        }
-
-        reservedParts.push({
-          partId: selectedPart.id,
-          partName: selectedPart.name,
-          quantity: reserveQty,
-          checkoutId: checkoutDocId,
-        });
-      }
-
-      const taskRef = await addDoc(collection(db, "tasks"), {
-        title: title.trim(),
-        description: description.trim(),
-        assignedTo,
-        assignedToName,
-        assignedToEmails,
-        assignedMembers,
-        assignedBy: user?.email,
-        status: "pending",
-        stage: "backlog",
-        priority,
-        dueDate: dueDate || null,
-        competitionId: selectedComp?.id || null,
-        competitionName: selectedComp?.name || null,
-        reservedParts,
-        createdAt: serverTimestamp(),
-      });
-
-      // Dispatch notifications to assigned members
-      try {
-        await notifyTaskAssigned({
-          taskId: taskRef.id,
-          taskTitle: title.trim(),
-          priority,
-          dueDate: dueDate || undefined,
-          assignedToEmails,
-          assignedMembers,
-          assignedByName: user?.displayName || user?.email?.split("@")[0] || "Team Lead",
-          assignedByEmail: user?.email || undefined,
-        });
-      } catch (notifErr) {
-        console.warn("Could not dispatch task assignment notification:", notifErr);
-      }
-
-      // Reset form
-      setTitle("");
-      setDescription("");
-      setSelectedMemberEmails([]);
-      setIsGeneralTask(false);
-      setPriority("Medium");
-      setDueDate("");
-      setCompetitionId("");
-      setReservePartId("");
-      setReserveQty(1);
-      setIsCreateOpen(false);
-    } catch (error) {
-      console.error("Error creating task:", error);
-      alert("Failed to create task");
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleMoveStage = async (taskId: string, nextStage: TaskStatusStage) => {
-    try {
-      const task = tasks.find((t) => t.id === taskId);
-      const oldStage = task ? task.stage : "backlog";
-      const isDone = nextStage === "completed";
-      try {
-        await updateDoc(doc(db, "tasks", taskId), {
-          stage: nextStage,
-          status: isDone ? "Done" : "pending",
-          ...(isDone
-            ? {
-                completedAt: serverTimestamp(),
-                completedBy: user?.email || "unknown",
-              }
-            : {}),
-        });
-      } catch (fErr) {
-        // Document may reside in Supabase
-      }
-
-      try {
-        await supabase
-          .from("tasks")
-          .update({
-            stage: nextStage,
-            status: isDone ? "completed" : "pending",
-            completed_at: isDone ? new Date().toISOString() : null,
-            completed_by: isDone ? (user?.email || "unknown") : null,
-          })
-          .eq("id", taskId);
-      } catch (sErr) {
-        console.warn("Supabase stage sync error:", sErr);
-      }
-
-      // Dispatch real-time notification on stage update
-      if (task) {
-        try {
-          await notifyTaskStageChanged({
-            taskId,
-            taskTitle: task.title,
-            oldStage,
-            newStage: nextStage,
-            assignedToEmails: task.assignedToEmails || (task.assignedTo ? [task.assignedTo] : []),
-            actorName: user?.displayName || user?.email?.split("@")[0] || "Team Member",
-            actorEmail: user?.email || undefined,
-            assignedByEmail: task.assignedBy,
-          });
-        } catch (notifErr) {
-          console.warn("Could not dispatch stage change notification:", notifErr);
-        }
-      }
-    } catch (error) {
-      console.error("Error updating task stage:", error);
-    }
-  };
-
-  // Open Edit Modal
-  const handleOpenEditModal = (task: RelationalTask) => {
-    setEditingTask(task);
-    setEditTitle(task.title || "");
-    setEditDescription(task.description || "");
-    setEditPriority(task.priority || "Medium");
-    setEditDueDate(task.dueDate || "");
-    const isGen =
-      task.assignedTo === "GENERAL" ||
-      (task.assignedToEmails || []).includes("GENERAL");
-    setEditIsGeneralTask(isGen);
-    if (isGen) {
-      setEditSelectedMemberEmails(["GENERAL"]);
-    } else {
-      setEditSelectedMemberEmails(
-        task.assignedToEmails || (task.assignedTo ? [task.assignedTo] : [])
-      );
-    }
-  };
-
-  // Close Edit Modal
-  const handleCloseEditModal = () => {
-    setEditingTask(null);
-    setEditTitle("");
-    setEditDescription("");
-    setEditDueDate("");
-    setEditSelectedMemberEmails([]);
-    setEditIsGeneralTask(false);
-  };
-
-  // Save Edit Task
-  const handleSaveEditTask = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingTask || !editTitle.trim()) return;
-
-    if (!editIsGeneralTask && editSelectedMemberEmails.length === 0) {
-      alert("Please assign at least one member or select 'General (All Members)'.");
-      return;
-    }
-
-    setIsUpdating(true);
-    try {
-      const isGeneral =
-        editIsGeneralTask || editSelectedMemberEmails.includes("GENERAL");
-      const assignedToEmails = isGeneral
-        ? ["GENERAL"]
-        : [...editSelectedMemberEmails];
-
-      const selectedObjs = members.filter((m) =>
-        assignedToEmails.includes(m.email)
-      );
-      const assignedTo = isGeneral
-        ? "GENERAL"
-        : selectedObjs.length === 1
-        ? selectedObjs[0].email
-        : selectedObjs.map((m) => m.email).join(", ");
-
-      const assignedToName = isGeneral
-        ? "All Members (Open Task)"
-        : selectedObjs.length === 1
-        ? selectedObjs[0].name || selectedObjs[0].username || selectedObjs[0].email
-        : `${selectedObjs.length} Members (${selectedObjs
-            .map((m) => m.name || m.username || m.email.split("@")[0])
-            .join(", ")})`;
-
-      const assignedMembers = isGeneral
-        ? []
-        : selectedObjs.map((m) => ({
-            id: m.id || "",
-            name: m.name || m.username || m.email,
-            email: m.email,
-            username: m.username || "",
-          }));
-
-      // Detect changed fields for meaningful notification
-      const updatedFields: string[] = [];
-      if (editTitle.trim() !== editingTask.title) updatedFields.push("Title");
-      if (editDescription.trim() !== editingTask.description)
-        updatedFields.push("Description");
-      if (editPriority !== editingTask.priority)
-        updatedFields.push(`Priority (${editPriority})`);
-      if (editDueDate !== (editingTask.dueDate || ""))
-        updatedFields.push(`Due date (${editDueDate || "None"})`);
-      if (assignedTo !== editingTask.assignedTo) updatedFields.push("Assignees");
-
-      try {
-        await updateDoc(doc(db, "tasks", editingTask.id), {
-          title: editTitle.trim(),
-          description: editDescription.trim(),
-          priority: editPriority,
-          dueDate: editDueDate || null,
-          assignedTo,
-          assignedToName,
-          assignedToEmails,
-          assignedMembers,
-          updatedAt: serverTimestamp(),
-        });
-      } catch (fErr) {
-        // May be in Supabase
-      }
-
-      try {
-        await supabase
-          .from("tasks")
-          .update({
-            title: editTitle.trim(),
-            description: editDescription.trim(),
-            priority: editPriority,
-            due_date: editDueDate || null,
-            assigned_to: assignedTo,
-            assigned_to_name: assignedToName || null,
-            assigned_to_emails: assignedToEmails,
-            assigned_members: assignedMembers,
-          })
-          .eq("id", editingTask.id);
-      } catch (sErr) {
-        console.warn("Supabase task edit sync error:", sErr);
-      }
-
-      // Dispatch update notification to assignees
-      try {
-        await notifyTaskUpdated({
-          taskId: editingTask.id,
-          taskTitle: editTitle.trim(),
-          updatedFields:
-            updatedFields.length > 0 ? updatedFields : ["Task parameters"],
-          assignedToEmails,
-          actorName: user?.displayName || user?.email?.split("@")[0] || "Admin",
-          actorEmail: user?.email || undefined,
-        });
-      } catch (notifErr) {
-        console.warn("Could not dispatch task update notification:", notifErr);
-      }
-
-      handleCloseEditModal();
-    } catch (error) {
-      console.error("Error updating task:", error);
-      alert("Failed to update task.");
-    } finally {
-      setIsUpdating(false);
-    }
-  };
-
-  // Post a Query / Update Instruction on a Task
-  const handlePostTaskQuery = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!viewingTask || !newQueryText.trim()) return;
-    setIsPostingQuery(true);
-    try {
-      const authorName = user?.displayName || user?.email?.split("@")[0] || (role === "admin" ? "Mahir Rahman" : "Team Member");
-      const newEntry = {
-        id: `q_${Date.now()}`,
-        type: "query_note",
-        author: authorName,
-        text: newQueryText.trim(),
-        createdAt: new Date().toISOString(),
-      };
-      const updatedAttachments = [...(viewingTask.attachments || []), newEntry];
-
-      try {
-        await supabase
-          .from("tasks")
-          .update({ attachments: updatedAttachments })
-          .eq("id", viewingTask.id);
-      } catch (sErr) {
-        console.warn("Supabase query update error:", sErr);
-      }
-
-      try {
-        await updateDoc(doc(db, "tasks", viewingTask.id), {
-          attachments: updatedAttachments,
-        });
-      } catch {}
-
-      setViewingTask({ ...viewingTask, attachments: updatedAttachments });
-      setTasks((prev) =>
-        prev.map((t) => (t.id === viewingTask.id ? { ...t, attachments: updatedAttachments } : t))
-      );
-      setNewQueryText("");
-    } finally {
-      setIsPostingQuery(false);
-    }
-  };
-
-  // Delete Task
-  const handleDeleteTask = async (
-    taskId: string,
-    taskTitle: string,
-    assignedToEmails: string[],
-    reservedParts?: any[]
-  ) => {
-    if (!confirm(`Are you sure you want to delete task "${taskTitle}"?`)) {
-      return;
-    }
-
-    try {
-      // If hardware was reserved, return stock to inventory
-      if (reservedParts && reservedParts.length > 0) {
-        for (const rp of reservedParts) {
-          if (rp.partId && rp.quantity > 0) {
-            try {
-              await updateDoc(doc(db, "inventory", rp.partId), {
-                quantity: increment(rp.quantity),
-              });
-            } catch (err) {
-              console.warn("Could not return stock:", err);
-            }
-          }
-        }
-      }
-
-      try {
-        await deleteDoc(doc(db, "tasks", taskId));
-      } catch (fErr) {
-        // Document may be in Supabase
-      }
-
-      try {
-        await supabase.from("tasks").delete().eq("id", taskId);
-      } catch (sErr) {
-        console.warn("Supabase task delete error:", sErr);
-      }
-
-      // Notify assignees of task deletion
-      try {
-        await notifyTaskDeleted({
-          taskTitle,
-          assignedToEmails,
-          actorName: user?.displayName || user?.email?.split("@")[0] || "Admin",
-        });
-      } catch (notifErr) {
-        console.warn("Could not dispatch task deletion notification:", notifErr);
-      }
-    } catch (error) {
-      console.error("Error deleting task:", error);
-      alert("Failed to delete task.");
-    }
-  };
-
-  // Filtered Tasks
+  // Filtered tasks
   const filteredTasks = useMemo(() => {
-    if (selectedCompetitionFilter === "ALL") return tasks;
-    if (selectedCompetitionFilter === "UNLINKED") {
-      return tasks.filter((t) => !t.competitionId);
-    }
-    return tasks.filter((t) => t.competitionId === selectedCompetitionFilter);
-  }, [tasks, selectedCompetitionFilter]);
-
-  // Group by Competition for Gantt View
-  const ganttGroups = useMemo(() => {
-    const map = new Map<string, { name: string; tasks: RelationalTask[] }>();
-    filteredTasks.forEach((t) => {
-      const key = t.competitionId || "general";
-      const name = t.competitionName || "General Club Operations & Lab Sprints";
-      if (!map.has(key)) {
-        map.set(key, { name, tasks: [] });
+    const q = search.trim().toLowerCase();
+    const myEmail = (user?.email || "").toLowerCase();
+    return tasks.filter((t) => {
+      if (onlyMine) {
+        const mine =
+          t.assignedTo === "GENERAL" ||
+          t.assignedToEmails.some((e) => e.toLowerCase() === myEmail);
+        if (!mine) return false;
       }
-      map.get(key)!.tasks.push(t);
+      if (compFilter === "UNLINKED" && t.competitionId) return false;
+      if (compFilter !== "ALL" && compFilter !== "UNLINKED" && t.competitionId !== compFilter) return false;
+      if (priorityFilter !== "ALL" && t.priority !== priorityFilter) return false;
+      if (assigneeFilter !== "ALL") {
+        if (assigneeFilter === "GENERAL" && t.assignedTo !== "GENERAL") return false;
+        if (
+          assigneeFilter !== "GENERAL" &&
+          !t.assignedToEmails.some((e) => e.toLowerCase() === assigneeFilter.toLowerCase())
+        ) {
+          return false;
+        }
+      }
+      if (q) {
+        const hay = [
+          t.title,
+          t.description,
+          t.competitionName,
+          t.segmentName,
+          t.assignedToName,
+          t.studentName,
+          t.schoolName,
+          ...t.assignedToEmails,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
     });
+  }, [tasks, search, onlyMine, compFilter, priorityFilter, assigneeFilter, user?.email]);
+
+  const timelineGroups = useMemo(() => {
+    const map = new Map<string, { label: string; tasks: SprintTask[] }>();
+    for (const t of filteredTasks) {
+      const key = t.competitionId || "__general__";
+      const label = t.competitionName || "General Lab Sprints";
+      const group = map.get(key) || { label, tasks: [] };
+      group.tasks.push(t);
+      map.set(key, group);
+    }
     return Array.from(map.entries());
   }, [filteredTasks]);
 
-  const getPriorityStyle = (p: TaskPriority) => {
-    if (p === "Critical") return { bg: "rgba(239, 68, 68, 0.2)", color: "#EF4444" };
-    if (p === "High") return { bg: "rgba(245, 158, 11, 0.2)", color: "#9c6f18" };
-    if (p === "Low") return { bg: "rgba(156, 163, 175, 0.18)", color: "#6f665e" };
-    return { bg: "rgba(6, 182, 212, 0.18)", color: "#06B6D4" };
+  const selectedCreateComp = competitions.find((c) => c.id === cCompId);
+  const createSegments: any[] = Array.isArray(selectedCreateComp?.segments) ? selectedCreateComp.segments : [];
+  const selectedEditComp = competitions.find((c) => c.id === eCompId);
+  const editSegments: any[] = Array.isArray(selectedEditComp?.segments) ? selectedEditComp.segments : [];
+
+  const filteredModalMembers = useMemo(() => {
+    const q = cMemberSearch.trim().toLowerCase();
+    if (!q) return members;
+    return members.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.email.toLowerCase().includes(q) ||
+        (m.roleTitle || "").toLowerCase().includes(q)
+    );
+  }, [members, cMemberSearch]);
+
+  // 1-click Assign Competition Squad
+  const handleAssignSquad = () => {
+    if (!cCompId) return;
+    const squadEmails = subteams
+      .filter((st) => st.competitionId === cCompId && (!cSegmentId || st.segmentId === cSegmentId))
+      .map((st) => String(st.memberEmail || "").trim().toLowerCase())
+      .filter(Boolean);
+    const unique = Array.from(new Set(squadEmails));
+    if (unique.length === 0) {
+      flash("No sub-team members registered for this competition yet.", true);
+      return;
+    }
+    setCIsGeneral(false);
+    setCSelectedEmails(unique);
+    flash(`Selected ${unique.length} squad member(s).`);
   };
 
+  const resetCreateForm = () => {
+    setCTitle("");
+    setCDesc("");
+    setCPriority("Medium");
+    setCDueDate("");
+    setCCompId("");
+    setCSegmentId("");
+    setCBomId("");
+    setCChecklistText("");
+    setCIsGeneral(false);
+    setCSelectedEmails([]);
+    setCMemberSearch("");
+    setCReservePartId("");
+    setCReserveQty(1);
+    setCAutoReserve(true);
+  };
+
+  const handleCreateTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cTitle.trim()) return;
+    if (!cIsGeneral && cSelectedEmails.length === 0) {
+      flash("Assign at least one member or select Open to All Members.", true);
+      return;
+    }
+
+    const comp = competitions.find((c) => c.id === cCompId);
+    const seg = createSegments.find((s) => s.id === cSegmentId);
+    const chosenMembers = cIsGeneral
+      ? []
+      : members.filter((m) => cSelectedEmails.includes(m.email));
+    const initialSubtasks = cChecklistText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    setCreating(true);
+    try {
+      await treasuryFetch("/api/tasks", {
+        method: "POST",
+        body: JSON.stringify({
+          title: cTitle.trim(),
+          description: cDesc.trim(),
+          priority: cPriority,
+          dueDate: cDueDate || null,
+          stage: "backlog",
+          competitionId: comp?.id || null,
+          competitionName: comp?.name || null,
+          segmentId: seg?.id || null,
+          segmentName: seg?.name || null,
+          bomId: cBomId || null,
+          assignedToEmails: cIsGeneral ? ["GENERAL"] : cSelectedEmails,
+          assignedMembers: chosenMembers,
+          initialSubtasks,
+          reservePartId: cReservePartId || undefined,
+          reserveQty: cReservePartId ? cReserveQty : 0,
+          autoReserveStock: cAutoReserve,
+        }),
+      });
+      resetCreateForm();
+      setCreateOpen(false);
+      flash("Task created.");
+      await loadTasks();
+    } catch (err: any) {
+      flash(err?.message || "Failed to create task.", true);
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleMoveStage = async (taskId: string, nextStage: CanonicalTaskStage) => {
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target || target.stage === nextStage) return;
+
+    // Optimistic update
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, stage: nextStage } : t)));
+    try {
+      await treasuryFetch(`/api/tasks/${taskId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ action: "move_stage", stage: nextStage }),
+      });
+      await loadTasks();
+    } catch (err: any) {
+      flash(err?.message || "Could not move task.", true);
+      await loadTasks();
+    }
+  };
+
+  const handleDeleteTask = async (task: SprintTask) => {
+    if (!window.confirm(`Delete "${task.title}"? Reserved gear (if still checked out) will be returned.`)) return;
+    try {
+      await treasuryFetch(`/api/tasks/${task.id}`, { method: "DELETE" });
+      if (activeTaskId === task.id) {
+        setActiveTaskId(null);
+        setIsEditingDrawer(false);
+      }
+      flash(`Deleted "${task.title}".`);
+      await loadTasks();
+    } catch (err: any) {
+      flash(err?.message || "Delete failed.", true);
+    }
+  };
+
+  const openDrawer = (task: SprintTask) => {
+    setActiveTaskId(task.id);
+    setIsEditingDrawer(false);
+    setNewSubtaskTitle("");
+    setNewCommentBody("");
+  };
+
+  const startEditing = (task: SprintTask) => {
+    setETitle(task.title);
+    setEDesc(task.description);
+    setEPriority(task.priority);
+    setEDueDate(task.dueDate || "");
+    setECompId(task.competitionId || "");
+    setESegmentId(task.segmentId || "");
+    setEBomId(task.bomId || "");
+    const isGen = task.assignedTo === "GENERAL" || task.assignedToEmails.includes("GENERAL");
+    setEIsGeneral(isGen);
+    setESelectedEmails(isGen ? [] : task.assignedToEmails.map((e) => e.toLowerCase()));
+    setIsEditingDrawer(true);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTask || !eTitle.trim()) return;
+    const comp = competitions.find((c) => c.id === eCompId);
+    const seg = editSegments.find((s) => s.id === eSegmentId);
+    const chosenMembers = eIsGeneral
+      ? []
+      : members.filter((m) => eSelectedEmails.includes(m.email));
+
+    setSavingEdit(true);
+    try {
+      await treasuryFetch(`/api/tasks/${activeTask.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          action: "update_details",
+          title: eTitle.trim(),
+          description: eDesc.trim(),
+          priority: ePriority,
+          dueDate: eDueDate || null,
+          competitionId: comp?.id || null,
+          competitionName: comp?.name || null,
+          segmentId: seg?.id || null,
+          segmentName: seg?.name || null,
+          bomId: eBomId || null,
+          assignedToEmails: eIsGeneral ? ["GENERAL"] : eSelectedEmails,
+          assignedMembers: chosenMembers,
+        }),
+      });
+      setIsEditingDrawer(false);
+      flash("Task updated.");
+      await loadTasks();
+    } catch (err: any) {
+      flash(err?.message || "Update failed.", true);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleAddSubtask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTask || !newSubtaskTitle.trim()) return;
+    try {
+      await treasuryFetch(`/api/tasks/${activeTask.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ action: "add_subtask", title: newSubtaskTitle.trim() }),
+      });
+      setNewSubtaskTitle("");
+      await loadTasks();
+    } catch (err: any) {
+      flash(err?.message || "Failed to add checklist item.", true);
+    }
+  };
+
+  const handleToggleSubtask = async (subtaskId: string, nextDone: boolean) => {
+    if (!activeTask) return;
+    try {
+      await treasuryFetch(`/api/tasks/${activeTask.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ action: "toggle_subtask", subtaskId, isDone: nextDone }),
+      });
+      await loadTasks();
+    } catch (err: any) {
+      flash(err?.message || "Failed to update checklist item.", true);
+    }
+  };
+
+  const handleDeleteSubtask = async (subtaskId: string) => {
+    if (!activeTask) return;
+    try {
+      await treasuryFetch(`/api/tasks/${activeTask.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ action: "delete_subtask", subtaskId }),
+      });
+      await loadTasks();
+    } catch (err: any) {
+      flash(err?.message || "Failed to delete item.", true);
+    }
+  };
+
+  const handleAddComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTask || !newCommentBody.trim()) return;
+    try {
+      await treasuryFetch(`/api/tasks/${activeTask.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ action: "add_comment", body: newCommentBody.trim() }),
+      });
+      setNewCommentBody("");
+      await loadTasks();
+    } catch (err: any) {
+      flash(err?.message || "Failed to post comment.", true);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    if (!activeTask || commentId.startsWith("legacy_")) return;
+    try {
+      await treasuryFetch(`/api/tasks/${activeTask.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ action: "delete_comment", commentId }),
+      });
+      await loadTasks();
+    } catch (err: any) {
+      flash(err?.message || "Could not delete comment.", true);
+    }
+  };
+
+  const activeCount = stats.backlog + stats.inProgress + stats.inReview;
+
   return (
-    <div className={styles.container}>
-      {/* Header & Dual View Switcher */}
+    <div className={styles.page}>
+      {/* Header */}
       <div className={styles.header}>
         <div>
-          <h1 style={{ fontSize: "1.9rem", color: "var(--text-primary)", fontWeight: 800 }}>
-            Task &amp; Milestone Pipeline
-          </h1>
-          <p style={{ color: "var(--text-secondary)", fontSize: "0.92rem" }}>
-            {role === "admin"
-              ? "Assign competition-linked sprints, reserve lab hardware, and assign squads or individual members."
-              : "Execute your assigned competition sprints and move tasks across the pipeline."}
+          <div className={styles.titleRow}>
+            <CheckSquare size={25} color="#84243a" />
+            <h1 className={styles.title}>Tasks &amp; Sprints</h1>
+          </div>
+          <p className={styles.subtitle}>
+            Track sprint cards, checklists, linked BOMs, and competition deadlines.
           </p>
         </div>
 
         <div className={styles.headerActions}>
-          {role === "admin" && (
+          <div className={styles.viewToggle} role="tablist" aria-label="Task view mode">
             <button
-              onClick={() => setIsCreateOpen((current) => !current)}
-              className={styles.createTaskButton}
-              aria-expanded={isCreateOpen}
-              aria-controls="create-task-form"
+              type="button"
+              className={`${styles.viewBtn} ${viewMode === "board" ? styles.viewBtnActive : ""}`}
+              onClick={() => setViewMode("board")}
             >
-              <Plus size={16} />
-              {isCreateOpen ? "Close Task Form" : "Create Task"}
-            </button>
-          )}
-          <div className={styles.viewToggleGroup}>
-            <button
-              onClick={() => setViewMode("kanban")}
-              className={`${styles.viewToggleBtn} ${
-                viewMode === "kanban" ? styles.viewToggleBtnActive : ""
-              }`}
-            >
-              <Columns size={15} />
-              Kanban Board
+              <Columns size={14} /> Board
             </button>
             <button
-              onClick={() => setViewMode("gantt")}
-              className={`${styles.viewToggleBtn} ${
-                viewMode === "gantt" ? styles.viewToggleBtnActive : ""
-              }`}
+              type="button"
+              className={`${styles.viewBtn} ${viewMode === "list" ? styles.viewBtnActive : ""}`}
+              onClick={() => setViewMode("list")}
             >
-              <GanttChart size={15} />
-              Gantt Milestone Timeline
+              <List size={14} /> List
+            </button>
+            <button
+              type="button"
+              className={`${styles.viewBtn} ${viewMode === "timeline" ? styles.viewBtnActive : ""}`}
+              onClick={() => setViewMode("timeline")}
+            >
+              <GanttChart size={14} /> Timeline
             </button>
           </div>
+          {isManager && (
+            <button type="button" className={styles.primaryBtn} onClick={() => setCreateOpen(true)}>
+              <Plus size={15} /> New Task
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Admin Task Creation with Multi-Member & Squad Assignment */}
-      {role === "admin" && isCreateOpen && (
-        <form id="create-task-form" onSubmit={handleCreateTask} className={styles.formCard}>
-          <h3
-            style={{
-              fontSize: "1.1rem",
-              marginBottom: "1rem",
-              color: "#9c6f18",
-              display: "flex",
-              alignItems: "center",
-              gap: "0.5rem",
-            }}
-          >
-            <Plus size={18} />
-            Create a New Task or Sprint
-          </h3>
-
-          <div className={styles.formGrid}>
-            <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
-              <label className={styles.label}>Task Title *</label>
-              <input
-                type="text"
-                className={styles.input}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                required
-                placeholder="e.g. Solder STM32 Breakout & Calibrate PID"
-              />
-            </div>
-
-            {/* MULTI-MEMBER ASSIGNMENT WIDGET */}
-            <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.25rem" }}>
-                <label className={styles.label}>
-                  Assign To (Members or Squad) *
-                </label>
-                <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "#84243a" }}>
-                  {isGeneralTask
-                    ? "📢 Open to All Members"
-                    : selectedMemberEmails.length > 0
-                    ? `${selectedMemberEmails.length} Member(s) Selected`
-                    : "0 Selected"}
-                </span>
-              </div>
-
-              <div className={styles.multiAssignContainer}>
-                {/* TOOLBAR: QUICK PRESETS & RANDOM PICKERS */}
-                <div className={styles.assignToolbar}>
-                  <div className={styles.toolbarActions}>
-                    <button
-                      type="button"
-                      className={`${styles.assignPillBtn} ${isGeneralTask ? styles.assignPillBtnActive : ""}`}
-                      onClick={handleSelectGeneral}
-                      title="Open task to everyone on the team"
-                    >
-                      📢 All Members (General)
-                    </button>
-
-                    {/* TEAM / SQUAD PRESET DROPDOWN */}
-                    {squadPresets.length > 0 && (
-                      <select
-                        className={styles.groupSelect}
-                        onChange={(e) => {
-                          handleSelectSquadPreset(e.target.value);
-                          e.target.value = "";
-                        }}
-                        defaultValue=""
-                      >
-                        <option value="" disabled>
-                          👥 Pick Team / Squad...
-                        </option>
-                        {squadPresets.map((sp, idx) => (
-                          <option key={idx} value={sp.label}>
-                            {sp.label}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-
-                    {/* RANDOM PICKERS */}
-                    <button
-                      type="button"
-                      className={styles.assignPillBtn}
-                      onClick={() => handlePickRandom(2)}
-                      title="Pick 2 random members from roster"
-                    >
-                      <Dices size={13} />
-                      Random 2
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.assignPillBtn}
-                      onClick={() => handlePickRandom(3)}
-                      title="Pick 3 random members from roster"
-                    >
-                      <Dices size={13} />
-                      Random 3
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.assignPillBtn}
-                      onClick={() => handlePickRandom(5)}
-                      title="Pick 5 random members from roster"
-                    >
-                      <Dices size={13} />
-                      Random 5
-                    </button>
-                  </div>
-
-                  {(selectedMemberEmails.length > 0 || isGeneralTask) && (
-                    <button
-                      type="button"
-                      className={styles.assignPillBtn}
-                      onClick={handleClearMembers}
-                      style={{ color: "#dc2626", borderColor: "rgba(220,38,38,0.25)" }}
-                    >
-                      <X size={12} />
-                      Clear Selection
-                    </button>
-                  )}
-                </div>
-
-                {/* RANDOM SELECTION FEEDBACK NOTICE */}
-                {randomNotice && (
-                  <div
-                    style={{
-                      fontSize: "0.8rem",
-                      color: "#9c6f18",
-                      background: "rgba(245, 184, 0, 0.12)",
-                      padding: "0.35rem 0.65rem",
-                      borderRadius: "6px",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "0.4rem",
-                      fontWeight: 600,
-                    }}
-                  >
-                    <Sparkles size={13} />
-                    {randomNotice}
-                  </div>
-                )}
-
-                {/* SELECTED CHIPS AREA */}
-                <div className={styles.selectedChipsArea}>
-                  {isGeneralTask ? (
-                    <span className={`${styles.memberChip} ${styles.memberChipGeneral}`}>
-                      📢 All Members (Open / Unclaimed Task)
-                      <button
-                        type="button"
-                        className={styles.memberChipRemove}
-                        onClick={handleClearMembers}
-                      >
-                        <X size={13} />
-                      </button>
-                    </span>
-                  ) : selectedMembersList.length > 0 ? (
-                    selectedMembersList.map((m) => {
-                      const initial = (m.name || m.username || m.email || "M").charAt(0).toUpperCase();
-                      return (
-                        <span key={m.id || m.email} className={styles.memberChip}>
-                          <span className={styles.memberChipAvatar}>{initial}</span>
-                          <span>{m.name || m.username || m.email.split("@")[0]}</span>
-                          <button
-                            type="button"
-                            className={styles.memberChipRemove}
-                            onClick={() => handleToggleMember(m.email)}
-                            title="Remove member"
-                          >
-                            <X size={12} />
-                          </button>
-                        </span>
-                      );
-                    })
-                  ) : (
-                    <span className={styles.noSelectionNotice}>
-                      No members selected. Pick individuals from the list below, or use the squad / random shortcuts above.
-                    </span>
-                  )}
-                </div>
-
-                {/* SEARCH INPUT */}
-                <div className={styles.memberSearchBox}>
-                  <input
-                    type="text"
-                    className={styles.memberSearchInput}
-                    placeholder="🔍 Filter members by name, role, or email..."
-                    value={memberSearchQuery}
-                    onChange={(e) => setMemberSearchQuery(e.target.value)}
-                  />
-                </div>
-
-                {/* SCROLLABLE CHECKBOX MEMBER LIST */}
-                <div className={styles.memberListScroll}>
-                  {filteredMemberList.length === 0 ? (
-                    <div style={{ padding: "1rem", textAlign: "center", fontSize: "0.8rem", color: "#6f665e" }}>
-                      No matching members found.
-                    </div>
-                  ) : (
-                    filteredMemberList.map((m) => {
-                      const isSelected = selectedMemberEmails.includes(m.email) && !isGeneralTask;
-                      const initial = (m.name || m.username || m.email || "M").charAt(0).toUpperCase();
-
-                      return (
-                        <div
-                          key={m.id || m.email}
-                          className={`${styles.memberOptionRow} ${isSelected ? styles.memberOptionRowActive : ""}`}
-                          onClick={() => handleToggleMember(m.email)}
-                        >
-                          <div className={styles.memberInfoCol}>
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => {}} // handled by row click
-                              style={{ cursor: "pointer", width: "15px", height: "15px" }}
-                            />
-                            <div className={styles.memberOptionAvatar}>{initial}</div>
-                            <div style={{ minWidth: 0 }}>
-                              <div className={styles.memberOptionName}>
-                                {m.name || m.username || "Team Member"}
-                              </div>
-                              <div className={styles.memberOptionSub}>
-                                {m.email} {m.username ? `(@${m.username})` : ""}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                            {m.role === "admin" && (
-                              <span className={styles.memberOptionRoleTag} style={{ background: "rgba(132, 36, 58, 0.1)", color: "#84243a" }}>
-                                Admin
-                              </span>
-                            )}
-                            {m.roleTitle && (
-                              <span className={styles.memberOptionRoleTag}>
-                                {m.roleTitle}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
-              <label className={styles.label}>Task Description &amp; Acceptance Criteria *</label>
-              <textarea
-                className={styles.input}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                required
-                style={{ minHeight: "72px", resize: "vertical" }}
-                placeholder="What should be delivered, tested, or reviewed?"
-              />
-            </div>
-
-            <div className={styles.advancedFields}>
-              <details className={styles.advancedDetails}>
-                <summary>Project link, priority, and lab stock options</summary>
-                <div className={styles.advancedGrid}>
-                  <div className={styles.formGroup}>
-                    <label className={styles.label}>Connected Competition / Milestone</label>
-                    <select
-                      className={styles.input}
-                      value={competitionId}
-                      onChange={(e) => setCompetitionId(e.target.value)}
-                    >
-                      <option value="">-- General Club / Unlinked --</option>
-                      {competitions.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          🏆 {c.name} ({c.status})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className={styles.formGroup}>
-                    <label className={styles.label}>Priority &amp; Target Due Date</label>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" }}>
-                      <select
-                        className={styles.input}
-                        value={priority}
-                        onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                      >
-                        <option value="Low">Low</option>
-                        <option value="Medium">Medium</option>
-                        <option value="High">High</option>
-                        <option value="Critical">Critical</option>
-                      </select>
-                      <input
-                        type="date"
-                        className={styles.input}
-                        value={dueDate}
-                        onChange={(e) => setDueDate(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
-                    <label className={styles.label}>
-                      Attach Required Lab Accessory / Component (Optional Auto-Reserve)
-                    </label>
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "2fr 90px auto",
-                        gap: "0.75rem",
-                        alignItems: "center",
-                      }}
-                    >
-                      <select
-                        className={styles.input}
-                        value={reservePartId}
-                        onChange={(e) => setReservePartId(e.target.value)}
-                      >
-                        <option value="">-- No hardware reservation needed --</option>
-                        {inventory.map((item) => (
-                          <option key={item.id} value={item.id} disabled={item.quantity <= 0}>
-                            {item.name} ({item.quantity} in stock • {item.category})
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="number"
-                        min={1}
-                        className={styles.input}
-                        value={reserveQty}
-                        onChange={(e) => setReserveQty(Math.max(1, parseInt(e.target.value) || 1))}
-                        disabled={!reservePartId}
-                        title="Quantity to reserve"
-                      />
-                      <label
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "0.4rem",
-                          fontSize: "0.8rem",
-                          color: "#6f665e",
-                          cursor: "pointer",
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={autoReserveStock}
-                          onChange={(e) => setAutoReserveStock(e.target.checked)}
-                          disabled={!reservePartId}
-                        />
-                        Auto-reserve stock in Lab Checkout
-                      </label>
-                    </div>
-                  </div>
-                </div>
-              </details>
-            </div>
-
-            <div style={{ gridColumn: "1 / -1" }}>
-              <button type="submit" className={styles.submitBtn} disabled={isSubmitting}>
-                {isSubmitting ? "Creating Task..." : "Create Task / Assign Squad"}
-              </button>
-            </div>
-          </div>
-        </form>
+      {toast && (
+        <div className={`${styles.toast} ${toast.error ? styles.toastError : ""}`}>{toast.text}</div>
       )}
 
-      {/* Filter Bar by Connected Competition */}
-      <div className={styles.filterBar}>
-        <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
-          <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "#6f665e" }}>
-            Filter by Competition Milestone:
+      {/* Compact KPI Strip */}
+      <div className={styles.kpiGrid}>
+        <div className={styles.kpiCard} style={{ borderLeft: "4px solid #84243a" }}>
+          <span className={styles.kpiLabel}>Active</span>
+          <span className={styles.kpiValue}>{activeCount}</span>
+        </div>
+        <div className={styles.kpiCard} style={{ borderLeft: "4px solid #1d4ed8" }}>
+          <span className={styles.kpiLabel}>In Review</span>
+          <span className={styles.kpiValue} style={{ color: "#1d4ed8" }}>{stats.inReview}</span>
+        </div>
+        <div className={styles.kpiCard} style={{ borderLeft: "4px solid #b91c1c" }}>
+          <span className={styles.kpiLabel}>Overdue</span>
+          <span className={styles.kpiValue} style={{ color: stats.overdue > 0 ? "#b91c1c" : "#27211d" }}>
+            {stats.overdue}
           </span>
+        </div>
+        <div className={styles.kpiCard} style={{ borderLeft: "4px solid #065f46" }}>
+          <span className={styles.kpiLabel}>Completed</span>
+          <span className={styles.kpiValue} style={{ color: "#065f46" }}>{stats.completed}</span>
+        </div>
+      </div>
+
+      {/* Single-Row Filter Toolbar */}
+      <div className={styles.toolbar}>
+        <div className={styles.searchWrap}>
+          <Search size={15} className={styles.searchIcon} />
+          <input
+            type="text"
+            className={styles.searchInput}
+            placeholder="Search tasks..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+        <button
+          type="button"
+          className={`${styles.filterPill} ${onlyMine ? styles.filterPillActive : ""}`}
+          onClick={() => setOnlyMine((v) => !v)}
+        >
+          My Tasks
+        </button>
+        <select
+          className={styles.filterSelect}
+          aria-label="Filter by competition"
+          value={compFilter}
+          onChange={(e) => setCompFilter(e.target.value)}
+        >
+          <option value="ALL">All Competitions</option>
+          <option value="UNLINKED">General Lab</option>
+          {competitions.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <select
+          className={styles.filterSelect}
+          aria-label="Filter by priority"
+          value={priorityFilter}
+          onChange={(e) => setPriorityFilter(e.target.value)}
+        >
+          <option value="ALL">All Priorities</option>
+          <option value="Critical">Critical</option>
+          <option value="High">High</option>
+          <option value="Medium">Medium</option>
+          <option value="Low">Low</option>
+        </select>
+        {isManager && members.length > 0 && (
           <select
-            className={styles.input}
-            style={{ padding: "0.4rem 0.75rem", fontSize: "0.82rem" }}
-            value={selectedCompetitionFilter}
-            onChange={(e) => setSelectedCompetitionFilter(e.target.value)}
+            className={styles.filterSelect}
+            aria-label="Filter by assignee"
+            value={assigneeFilter}
+            onChange={(e) => setAssigneeFilter(e.target.value)}
           >
-            <option value="ALL">All Tasks ({tasks.length})</option>
-            <option value="UNLINKED">General Lab Tasks</option>
-            {competitions.map((c) => (
-              <option key={c.id} value={c.id}>
-                🏆 {c.name}
+            <option value="ALL">All Assignees</option>
+            <option value="GENERAL">Open Team</option>
+            {members.map((m) => (
+              <option key={m.email} value={m.email}>
+                {m.name}
               </option>
             ))}
           </select>
-        </div>
-
-        <div style={{ fontSize: "0.8rem", color: "#6f665e" }}>
-          Showing <strong style={{ color: "#9c6f18" }}>{filteredTasks.length}</strong> task(s)
-        </div>
+        )}
       </div>
 
-      {/* =====================================================================
-          VIEW 1: 4-COLUMN KANBAN SPRINT BOARD
-          ===================================================================== */}
-      {viewMode === "kanban" && (
-        <div className={styles.kanbanBoard}>
-          {KANBAN_COLUMNS.map((col) => {
+      {/* Main Content */}
+      {loading ? (
+        <div className={styles.emptyState}>Loading tasks...</div>
+      ) : viewMode === "board" ? (
+        <div className={styles.board}>
+          {BOARD_STAGES.map((col) => {
             const colTasks = filteredTasks.filter((t) => t.stage === col.stage);
+            const isDropTarget = dropStage === col.stage;
+
             return (
-              <div key={col.stage} className={styles.kanbanColumn}>
-                <div className={styles.kanbanColHeader}>
-                  <div className={styles.kanbanColTitle} style={{ color: col.color }}>
-                    <span>{col.title}</span>
-                  </div>
-                  <span className={styles.kanbanCount}>{colTasks.length}</span>
+              <div
+                key={col.stage}
+                className={`${styles.column} ${isDropTarget ? styles.columnDropActive : ""}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDropStage(col.stage);
+                }}
+                onDragLeave={() => setDropStage((cur) => (cur === col.stage ? null : cur))}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const taskId = e.dataTransfer.getData("text/plain") || dragTaskId;
+                  setDropStage(null);
+                  setDragTaskId(null);
+                  if (taskId) handleMoveStage(taskId, col.stage);
+                }}
+              >
+                <div className={styles.colHeader} style={{ borderBottomColor: col.color }}>
+                  <span className={styles.colTitleWrap} style={{ color: col.color }}>
+                    <span className={styles.colDot} style={{ background: col.color }} />
+                    {col.title}
+                  </span>
+                  <span className={styles.colCount}>{colTasks.length}</span>
                 </div>
 
-                <div className={styles.kanbanCards}>
+                <div className={styles.cardList}>
                   {colTasks.length === 0 ? (
-                    <div
-                      style={{
-                        padding: "1.5rem 0.75rem",
-                        textAlign: "center",
-                        fontSize: "0.78rem",
-                        color: "#6B7280",
-                        border: "1px dashed rgba(255,255,255,0.08)",
-                        borderRadius: "8px",
-                      }}
-                    >
-                      No tasks in {col.title}
-                    </div>
+                    <div className={styles.emptyCol}>No tasks in {col.title}</div>
                   ) : (
                     colTasks.map((task) => {
-                      const pStyle = getPriorityStyle(task.priority);
-                      const userEmail = user?.email?.toLowerCase() || "";
-                      const canAct =
-                        role === "admin" ||
-                        task.assignedTo === "GENERAL" ||
-                        task.assignedTo?.toLowerCase() === userEmail ||
-                        task.assignedToEmails?.some((e) => e.toLowerCase() === userEmail) ||
-                        task.assignedMembers?.some((m) => m.email?.toLowerCase() === userEmail) ||
-                        (typeof task.assignedTo === "string" &&
-                          task.assignedTo.toLowerCase().includes(userEmail));
+                      const excerpt = stripPlainExcerpt(task.description, 130);
+                      const dueMeta = getDueDateMeta(task.dueDate, task.stage);
+                      const subDone = task.subtasks.filter((s) => s.is_done).length;
+                      const subTotal = task.subtasks.length;
+                      const pct = subTotal > 0 ? Math.round((subDone / subTotal) * 100) : 0;
+                      const primaryBom = task.linkedBoms[0];
+                      const bomAmount = primaryBom
+                        ? primaryBom.actual_spent_bdt > 0
+                          ? primaryBom.actual_spent_bdt
+                          : primaryBom.est_to_buy_bdt
+                        : 0;
+                      const adv = nextStageOf(task.stage);
 
                       return (
-                        <div
+                        <article
                           key={task.id}
-                          className={styles.taskCard}
-                          style={{
-                            borderLeftColor: col.color,
-                            padding: "0.75rem 0.85rem",
-                            cursor: "pointer",
+                          draggable
+                          onDragStart={(e) => {
+                            setDragTaskId(task.id);
+                            e.dataTransfer.setData("text/plain", task.id);
                           }}
-                          onClick={() => setViewingTask(task)}
-                          title="Click to view full task details, student info, and post queries"
+                          onDragEnd={() => {
+                            setDragTaskId(null);
+                            setDropStage(null);
+                          }}
+                          onClick={() => openDrawer(task)}
+                          className={`${styles.card} ${dragTaskId === task.id ? styles.cardDragging : ""}`}
                         >
-                          <div className={styles.taskHeader} style={{ marginBottom: "0.35rem" }}>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <div className={styles.taskTitle} style={{ fontSize: "0.9rem", lineHeight: 1.3 }}>
-                                {task.title}
-                              </div>
-                            </div>
-                            <div style={{ display: "flex", alignItems: "center", gap: "0.3rem" }} onClick={(e) => e.stopPropagation()}>
-                              <span
-                                className={styles.priorityBadge}
-                                style={{ background: pStyle.bg, color: pStyle.color }}
-                              >
+                          <div className={styles.cardTopRow}>
+                            <div className={styles.cardTopLeft}>
+                              <span className={`${styles.priorityPill} ${priorityClass(task.priority)}`}>
                                 {task.priority}
                               </span>
-                              {role === "admin" && (
-                                <div style={{ display: "flex", alignItems: "center", gap: "0.18rem" }}>
-                                  <button
-                                    onClick={() => handleOpenEditModal(task)}
-                                    className={styles.iconActionBtn}
-                                    title="Edit task & notify assignees"
-                                    aria-label="Edit task"
-                                  >
-                                    <Pencil size={12} />
-                                  </button>
-                                  <button
-                                    onClick={() =>
-                                      handleDeleteTask(
-                                        task.id,
-                                        task.title,
-                                        task.assignedToEmails || [task.assignedTo],
-                                        task.reservedParts
-                                      )
-                                    }
-                                    className={`${styles.iconActionBtn} ${styles.iconActionBtnDanger}`}
-                                    title="Delete task"
-                                    aria-label="Delete task"
-                                  >
-                                    <Trash2 size={12} />
-                                  </button>
-                                </div>
+                              {task.competitionName && (
+                                <span className={styles.compTag} title={task.competitionName}>
+                                  {task.competitionName}
+                                </span>
                               )}
                             </div>
+                            {dueMeta && (
+                              <span className={`${styles.dueTag} ${dueClass(dueMeta.tone)}`}>
+                                {dueMeta.label}
+                              </span>
+                            )}
                           </div>
 
-                          {/* COMPACT META: ONLY DUE DATE & QUICK CLICK HINT */}
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              fontSize: "0.75rem",
-                              color: "#6f665e",
-                              marginTop: "0.2rem",
-                            }}
-                          >
-                            <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
-                              <Calendar size={12} />
-                              <span>{task.dueDate ? `Due: ${task.dueDate}` : "No due date"}</span>
+                          <h3 className={styles.cardTitle}>{task.title}</h3>
+                          {excerpt && <p className={styles.cardExcerpt}>{excerpt}</p>}
+
+                          {(subTotal > 0 || primaryBom || task.reservedParts.length > 0 || task.comments.length > 0) && (
+                            <div className={styles.cardSignals}>
+                              {subTotal > 0 && (
+                                <span className={styles.signalChip}>
+                                  <CheckSquare size={11} /> {subDone}/{subTotal}
+                                </span>
+                              )}
+                              {primaryBom && (
+                                <span className={`${styles.signalChip} ${styles.signalBom}`}>
+                                  <Layers size={11} /> BOM{bomAmount > 0 ? ` · ${formatBdt(bomAmount)}` : ""}
+                                </span>
+                              )}
+                              {task.reservedParts.length > 0 && (
+                                <span className={`${styles.signalChip} ${styles.signalGear}`}>
+                                  <Cpu size={11} /> {task.reservedParts.length}
+                                </span>
+                              )}
+                              {task.comments.length > 0 && (
+                                <span className={styles.signalChip}>
+                                  <MessageSquare size={11} /> {task.comments.length}
+                                </span>
+                              )}
                             </div>
-                            <span style={{ fontSize: "0.7rem", color: "#84243a", fontWeight: 700 }}>
-                              Click for details →
-                            </span>
+                          )}
+
+                          {subTotal > 0 && (
+                            <div className={styles.miniProgressTrack}>
+                              <div className={styles.miniProgressFill} style={{ width: `${pct}%` }} />
+                            </div>
+                          )}
+
+                          <div className={styles.cardFooter}>
+                            {task.assignedTo === "GENERAL" ? (
+                              <span className={styles.openTeamTag}>Open Team</span>
+                            ) : (
+                              <div className={styles.avatarStack} title={task.assignedMembers.map((m) => m.name).join(", ") || task.assignedTo}>
+                                {task.assignedMembers.slice(0, 3).map((m) => (
+                                  <span key={m.email} className={styles.avatarDot}>
+                                    {(m.name || m.email).charAt(0).toUpperCase()}
+                                  </span>
+                                ))}
+                                {task.assignedMembers.length > 3 && (
+                                  <span className={`${styles.avatarDot} ${styles.avatarMore}`}>
+                                    +{task.assignedMembers.length - 3}
+                                  </span>
+                                )}
+                                {task.assignedMembers.length === 0 && (
+                                  <span className={styles.avatarDot}>
+                                    {task.assignedTo.charAt(0).toUpperCase()}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            {adv && (
+                              <button
+                                type="button"
+                                className={styles.advanceBtn}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleMoveStage(task.id, adv.stage);
+                                }}
+                              >
+                                {adv.label} →
+                              </button>
+                            )}
                           </div>
-                        </div>
+                        </article>
                       );
                     })
                   )}
@@ -1421,651 +856,807 @@ export default function TasksPage() {
             );
           })}
         </div>
-      )}
-
-      {/* =====================================================================
-          VIEW 2: GANTT MILESTONE TIMELINE
-          ===================================================================== */}
-      {viewMode === "gantt" && (
-        <div className={styles.ganttContainer}>
-          {ganttGroups.length === 0 ? (
-            <div style={{ padding: "2rem", textAlign: "center", color: "#6f665e" }}>
-              No tasks available for timeline visualization.
-            </div>
+      ) : viewMode === "list" ? (
+        <div className={styles.tableWrap}>
+          {filteredTasks.length === 0 ? (
+            <div className={styles.emptyState}>No tasks match your filters.</div>
           ) : (
-            ganttGroups.map(([groupKey, group]) => (
-              <div key={groupKey} className={styles.ganttGroup}>
-                <div className={styles.ganttGroupHeader}>
-                  <span>🏆 {group.name}</span>
-                  <span style={{ fontSize: "0.75rem", color: "#6f665e" }}>
-                    {group.tasks.filter((t) => t.stage === "completed").length} /{" "}
-                    {group.tasks.length} Completed
-                  </span>
-                </div>
-
-                {group.tasks.map((task) => {
-                  const pct =
-                    task.stage === "completed"
-                      ? 100
-                      : task.stage === "in_review"
-                      ? 75
-                      : task.stage === "in_progress"
-                      ? 45
-                      : 15;
-                  const fillColor =
-                    task.stage === "completed"
-                      ? "#10B981"
-                      : task.stage === "in_review"
-                      ? "#06B6D4"
-                      : task.stage === "in_progress"
-                      ? "#9c6f18"
-                      : "#6B7280";
-
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Task</th>
+                  <th>Competition</th>
+                  <th>Assignees</th>
+                  <th style={{ textAlign: "center" }}>Subtasks</th>
+                  <th>BOM</th>
+                  <th>Priority</th>
+                  <th>Stage</th>
+                  <th>Due</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredTasks.map((t) => {
+                  const subDone = t.subtasks.filter((s) => s.is_done).length;
+                  const dueMeta = getDueDateMeta(t.dueDate, t.stage);
+                  const primaryBom = t.linkedBoms[0];
                   return (
-                    <div key={task.id} className={styles.ganttRow}>
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: "0.9rem", color: "#27211d" }}>
-                          {task.title}
-                        </div>
-                        <div style={{ fontSize: "0.76rem", color: "#6f665e" }}>
-                          Assignees:{" "}
-                          {task.assignedTo === "GENERAL"
-                            ? "All Members (Open)"
-                            : task.assignedMembers && task.assignedMembers.length > 0
-                            ? task.assignedMembers.map((m: any) => m.name || m.email.split("@")[0]).join(", ")
-                            : task.assignedToName || task.assignedTo}
-                          {task.reservedParts && task.reservedParts.length > 0
-                            ? ` • Gear: ${task.reservedParts
-                                .map((p) => `${p.quantity}x ${p.partName}`)
-                                .join(", ")}`
-                            : ""}
-                        </div>
-                      </div>
-
-                      <div style={{ fontSize: "0.78rem", color: "#6f665e" }}>
-                        {task.dueDate ? `📅 Target: ${task.dueDate}` : "Ongoing Sprint"}
-                      </div>
-
-                      <div className={styles.ganttBarTrack}>
-                        <div
-                          className={styles.ganttBarFill}
-                          style={{ width: `${pct}%`, background: fillColor }}
+                    <tr key={t.id} onClick={() => openDrawer(t)}>
+                      <td className={styles.tableTaskCell}>
+                        <div className={styles.tableTaskTitle}>{t.title}</div>
+                        {t.description && (
+                          <div className={styles.tableTaskSub}>{stripPlainExcerpt(t.description, 85)}</div>
+                        )}
+                      </td>
+                      <td>
+                        {t.competitionName ? (
+                          <span className={styles.compTag}>{t.competitionName}</span>
+                        ) : (
+                          <span style={{ color: "#8a7f74" }}>General Lab</span>
+                        )}
+                      </td>
+                      <td style={{ fontSize: "0.78rem" }}>
+                        {t.assignedTo === "GENERAL"
+                          ? "Open Team"
+                          : t.assignedMembers.map((m) => m.name).slice(0, 2).join(", ") +
+                            (t.assignedMembers.length > 2 ? ` +${t.assignedMembers.length - 2}` : "")}
+                      </td>
+                      <td style={{ textAlign: "center", fontWeight: 700 }}>
+                        {t.subtasks.length > 0 ? `${subDone}/${t.subtasks.length}` : "—"}
+                      </td>
+                      <td>
+                        {primaryBom ? (
+                          <span className={`${styles.signalChip} ${styles.signalBom}`}>
+                            {primaryBom.title.slice(0, 18)}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td>
+                        <span className={`${styles.priorityPill} ${priorityClass(t.priority)}`}>
+                          {t.priority}
+                        </span>
+                      </td>
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <select
+                          className={styles.filterSelect}
+                          style={{ padding: "0.24rem 0.45rem", fontSize: "0.75rem" }}
+                          value={t.stage}
+                          onChange={(e) => handleMoveStage(t.id, e.target.value as CanonicalTaskStage)}
                         >
-                          {pct}%
-                        </div>
-                      </div>
-                    </div>
+                          {BOARD_STAGES.map((s) => (
+                            <option key={s.stage} value={s.stage}>
+                              {s.title}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        {dueMeta ? (
+                          <span className={`${styles.dueTag} ${dueClass(dueMeta.tone)}`}>
+                            {dueMeta.label}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                    </tr>
                   );
                 })}
-              </div>
-            ))
+              </tbody>
+            </table>
+          )}
+        </div>
+      ) : (
+        <div className={styles.timelineWrap}>
+          {timelineGroups.length === 0 ? (
+            <div className={styles.emptyState}>No tasks available for timeline view.</div>
+          ) : (
+            timelineGroups.map(([key, group]) => {
+              const doneCount = group.tasks.filter((t) => t.stage === "completed").length;
+              return (
+                <div key={key} className={styles.timelineGroup}>
+                  <div className={styles.timelineHeader}>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      {key === "__general__" ? <CheckSquare size={15} /> : <Trophy size={15} />}
+                      {group.label}
+                    </span>
+                    <span style={{ fontSize: "0.76rem", color: "#5c534b" }}>
+                      {doneCount}/{group.tasks.length} completed
+                    </span>
+                  </div>
+                  {group.tasks.map((t) => {
+                    const pct = getTaskProgressPct(t);
+                    const dueMeta = getDueDateMeta(t.dueDate, t.stage);
+                    const barColor =
+                      t.stage === "completed"
+                        ? "#065f46"
+                        : t.stage === "in_review"
+                        ? "#1d4ed8"
+                        : t.stage === "in_progress"
+                        ? "#9c6f18"
+                        : "#6f665e";
+                    return (
+                      <div key={t.id} className={styles.timelineRow} onClick={() => openDrawer(t)}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 800, fontSize: "0.88rem", color: "#27211d" }}>
+                            {t.title}
+                          </div>
+                          <div style={{ fontSize: "0.74rem", color: "#6f665e", marginTop: 2 }}>
+                            {STAGE_LABELS[t.stage]}
+                            {t.segmentName ? ` · ${t.segmentName}` : ""}
+                            {t.assignedTo === "GENERAL"
+                              ? " · Open Team"
+                              : t.assignedMembers.length > 0
+                              ? ` · ${t.assignedMembers.map((m) => m.name).join(", ")}`
+                              : ""}
+                          </div>
+                        </div>
+                        <div>
+                          {dueMeta ? (
+                            <span className={`${styles.dueTag} ${dueClass(dueMeta.tone)}`}>
+                              <Calendar size={11} style={{ marginRight: 3, verticalAlign: -1 }} />
+                              {dueMeta.label}
+                            </span>
+                          ) : (
+                            <span style={{ fontSize: "0.75rem", color: "#8a7f74" }}>No deadline</span>
+                          )}
+                        </div>
+                        <div className={styles.track}>
+                          <div className={styles.trackFill} style={{ width: `${pct}%`, background: barColor }}>
+                            {pct}%
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })
           )}
         </div>
       )}
-      {/* Edit Task Modal */}
-      {editingTask && (
-        <div className={styles.modalOverlay} onClick={handleCloseEditModal}>
-          <div
-            className={styles.modalCard}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-label="Edit Task"
-          >
+
+      {/* Slide-Over Task Command Drawer */}
+      {activeTask && (
+        <div
+          className={styles.drawerOverlay}
+          onClick={() => {
+            setActiveTaskId(null);
+            setIsEditingDrawer(false);
+          }}
+        >
+          <aside className={styles.drawer} onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Task details">
+            <div className={styles.drawerHeader}>
+              <div className={styles.drawerTopBar}>
+                <div className={styles.stagePills}>
+                  {BOARD_STAGES.map((s) => (
+                    <button
+                      key={s.stage}
+                      type="button"
+                      className={`${styles.stagePill} ${activeTask.stage === s.stage ? styles.stagePillActive : ""}`}
+                      onClick={() => handleMoveStage(activeTask.id, s.stage)}
+                    >
+                      {s.title}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ display: "flex", gap: "0.35rem", alignItems: "center" }}>
+                  {isManager && !isEditingDrawer && (
+                    <button type="button" className={styles.secondaryBtn} style={{ minHeight: 32, padding: "0.28rem 0.58rem" }} onClick={() => startEditing(activeTask)}>
+                      <Pencil size={13} /> Edit
+                    </button>
+                  )}
+                  {isManager && (
+                    <button type="button" className={styles.dangerBtn} style={{ minHeight: 32, padding: "0.28rem 0.52rem" }} onClick={() => handleDeleteTask(activeTask)}>
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={styles.closeBtn}
+                    onClick={() => {
+                      setActiveTaskId(null);
+                      setIsEditingDrawer(false);
+                    }}
+                    aria-label="Close drawer"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              </div>
+
+              {!isEditingDrawer && (
+                <div>
+                  <h2 style={{ margin: 0, fontSize: "1.2rem", fontWeight: 800, color: "#27211d", lineHeight: 1.3 }}>
+                    {activeTask.title}
+                  </h2>
+                  <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center", marginTop: "0.4rem" }}>
+                    <span className={`${styles.priorityPill} ${priorityClass(activeTask.priority)}`}>
+                      {activeTask.priority}
+                    </span>
+                    {activeTask.competitionName && (
+                      <span className={styles.compTag}>
+                        {activeTask.competitionName}
+                        {activeTask.segmentName ? ` · ${activeTask.segmentName}` : ""}
+                      </span>
+                    )}
+                    {getDueDateMeta(activeTask.dueDate, activeTask.stage) && (
+                      <span className={`${styles.dueTag} ${dueClass(getDueDateMeta(activeTask.dueDate, activeTask.stage)?.tone)}`}>
+                        {getDueDateMeta(activeTask.dueDate, activeTask.stage)?.label}
+                      </span>
+                    )}
+                    <span style={{ fontSize: "0.75rem", color: "#6f665e" }}>
+                      {activeTask.assignedTo === "GENERAL"
+                        ? "Open Team"
+                        : activeTask.assignedMembers.map((m) => m.name).join(", ") || activeTask.assignedTo}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className={styles.drawerBody}>
+              {isEditingDrawer ? (
+                <form className={styles.drawerSection} onSubmit={handleSaveEdit}>
+                  <div className={styles.sectionLabel}>Edit Task</div>
+                  <div>
+                    <label className={styles.label}>Title *</label>
+                    <input className={styles.input} required value={eTitle} onChange={(e) => setETitle(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className={styles.label}>Description</label>
+                    <textarea className={styles.textarea} rows={5} value={eDesc} onChange={(e) => setEDesc(e.target.value)} />
+                  </div>
+                  <div className={styles.formGrid2}>
+                    <div>
+                      <label className={styles.label}>Priority</label>
+                      <select className={styles.select} value={ePriority} onChange={(e) => setEPriority(e.target.value as TaskPriorityLevel)}>
+                        <option value="Low">Low</option>
+                        <option value="Medium">Medium</option>
+                        <option value="High">High</option>
+                        <option value="Critical">Critical</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className={styles.label}>Due Date</label>
+                      <input type="date" className={styles.input} value={eDueDate} onChange={(e) => setEDueDate(e.target.value)} />
+                    </div>
+                  </div>
+                  <div className={styles.formGrid2}>
+                    <div>
+                      <label className={styles.label}>Competition</label>
+                      <select
+                        className={styles.select}
+                        value={eCompId}
+                        onChange={(e) => {
+                          setECompId(e.target.value);
+                          setESegmentId("");
+                        }}
+                      >
+                        <option value="">General Lab</option>
+                        {competitions.map((c) => (
+                          <option key={c.id} value={c.id}>{c.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className={styles.label}>Squad / Segment</label>
+                      <select className={styles.select} value={eSegmentId} onChange={(e) => setESegmentId(e.target.value)} disabled={!eCompId}>
+                        <option value="">All / Shared</option>
+                        {editSegments.map((s) => (
+                          <option key={s.id} value={s.id}>{s.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className={styles.label}>Linked Project BOM</label>
+                    <select className={styles.select} value={eBomId} onChange={(e) => setEBomId(e.target.value)}>
+                      <option value="">None</option>
+                      {boms.map((b) => (
+                        <option key={b.id} value={b.id}>{b.title}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={styles.label} style={{ display: "flex", justifyContent: "space-between" }}>
+                      <span>Assignees</span>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontWeight: 600, cursor: "pointer" }}>
+                        <input
+                          type="checkbox"
+                          checked={eIsGeneral}
+                          onChange={(e) => {
+                            setEIsGeneral(e.target.checked);
+                            if (e.target.checked) setESelectedEmails([]);
+                          }}
+                        />
+                        Open to All Members
+                      </label>
+                    </label>
+                    {!eIsGeneral && (
+                      <div className={styles.memberList}>
+                        {members.map((m) => {
+                          const on = eSelectedEmails.includes(m.email);
+                          return (
+                            <div
+                              key={m.email}
+                              className={`${styles.memberRow} ${on ? styles.memberRowSelected : ""}`}
+                              onClick={() =>
+                                setESelectedEmails((prev) =>
+                                  prev.includes(m.email) ? prev.filter((x) => x !== m.email) : [...prev, m.email]
+                                )
+                              }
+                            >
+                              <span style={{ fontWeight: 600 }}>{m.name}</span>
+                              <span style={{ fontSize: "0.73rem", color: "#6f665e" }}>{m.email}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
+                    <button type="button" className={styles.secondaryBtn} onClick={() => setIsEditingDrawer(false)}>
+                      Cancel
+                    </button>
+                    <button type="submit" className={styles.primaryBtn} disabled={savingEdit}>
+                      {savingEdit ? "Saving..." : "Save Changes"}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  {/* Student / School Metadata (if from WhatsApp/School) */}
+                  {(activeTask.studentName || activeTask.schoolName || activeTask.classGrade || activeTask.budgetBdt) && (
+                    <div className={styles.drawerSection} style={{ flexDirection: "row", flexWrap: "wrap", gap: "0.9rem", fontSize: "0.82rem" }}>
+                      {activeTask.studentName && <span><strong>Student:</strong> {activeTask.studentName}</span>}
+                      {(activeTask.classGrade || activeTask.schoolName) && (
+                        <span><strong>School:</strong> {[activeTask.classGrade, activeTask.schoolName].filter(Boolean).join(" · ")}</span>
+                      )}
+                      {activeTask.budgetBdt !== null && <span><strong>Budget:</strong> {formatBdt(activeTask.budgetBdt)}</span>}
+                    </div>
+                  )}
+
+                  {/* Full Description */}
+                  <div className={styles.drawerSection}>
+                    <div className={styles.sectionLabel}>
+                      <span>Description</span>
+                      {activeTask.description && (
+                        <button
+                          type="button"
+                          className={styles.secondaryBtn}
+                          style={{ minHeight: 26, padding: "0.14rem 0.48rem", fontSize: "0.71rem" }}
+                          onClick={() => {
+                            navigator.clipboard.writeText(activeTask.description);
+                            setCopiedDesc(true);
+                            setTimeout(() => setCopiedDesc(false), 1800);
+                          }}
+                        >
+                          {copiedDesc ? <><Check size={11} /> Copied</> : <><Copy size={11} /> Copy</>}
+                        </button>
+                      )}
+                    </div>
+                    <div className={styles.fullDesc}>
+                      {activeTask.description || "No description added."}
+                    </div>
+                  </div>
+
+                  {/* Interactive Checklist / Subtasks */}
+                  <div className={styles.drawerSection}>
+                    <div className={styles.sectionLabel}>
+                      <span>Checklist ({activeTask.subtasks.filter((s) => s.is_done).length}/{activeTask.subtasks.length})</span>
+                      {activeTask.subtasks.length > 0 && (
+                        <span style={{ color: "#84243a" }}>
+                          {Math.round((activeTask.subtasks.filter((s) => s.is_done).length / activeTask.subtasks.length) * 100)}%
+                        </span>
+                      )}
+                    </div>
+                    {activeTask.subtasks.length > 0 && (
+                      <div className={styles.miniProgressTrack}>
+                        <div
+                          className={styles.miniProgressFill}
+                          style={{
+                            width: `${Math.round((activeTask.subtasks.filter((s) => s.is_done).length / activeTask.subtasks.length) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                    )}
+                    <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+                      {activeTask.subtasks.map((st) => (
+                        <div key={st.id} className={styles.subtaskRow}>
+                          <label className={styles.subtaskLabel}>
+                            <input
+                              type="checkbox"
+                              checked={st.is_done}
+                              onChange={(e) => handleToggleSubtask(st.id, e.target.checked)}
+                            />
+                            <span className={st.is_done ? styles.subtaskDone : ""}>{st.title}</span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSubtask(st.id)}
+                            style={{ background: "none", border: "none", color: "#9a8f85", cursor: "pointer" }}
+                            aria-label="Delete checklist item"
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <form onSubmit={handleAddSubtask} style={{ display: "flex", gap: "0.45rem" }}>
+                      <input
+                        className={styles.input}
+                        placeholder="Add checklist step..."
+                        value={newSubtaskTitle}
+                        onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                      />
+                      <button type="submit" className={styles.secondaryBtn} disabled={!newSubtaskTitle.trim()}>
+                        Add
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* Connected Project BOMs */}
+                  <div className={styles.drawerSection}>
+                    <div className={styles.sectionLabel}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        <Layers size={13} color="#84243a" /> Project BOM
+                      </span>
+                      <Link
+                        href={`/dashboard/bom?new=1&taskId=${activeTask.id}&taskTitle=${encodeURIComponent(activeTask.title)}${activeTask.competitionId ? `&competitionId=${activeTask.competitionId}` : ""}`}
+                        className={styles.secondaryBtn}
+                        style={{ minHeight: 28, padding: "0.2rem 0.55rem", fontSize: "0.73rem" }}
+                      >
+                        <Plus size={12} /> Create Linked BOM
+                      </Link>
+                    </div>
+                    {activeTask.linkedBoms.length === 0 ? (
+                      <div style={{ fontSize: "0.8rem", color: "#6f665e" }}>No BOM linked to this task.</div>
+                    ) : (
+                      activeTask.linkedBoms.map((b) => (
+                        <Link
+                          key={b.id}
+                          href={`/dashboard/bom${b.competition_id ? `?competitionId=${b.competition_id}` : ""}`}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            padding: "0.6rem 0.75rem",
+                            borderRadius: 9,
+                            border: "1px solid #d5e6dc",
+                            background: "#f3faf6",
+                            textDecoration: "none",
+                            color: "#27211d",
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontWeight: 800, fontSize: "0.84rem" }}>{b.title}</div>
+                            <div style={{ fontSize: "0.73rem", color: "#5c534b" }}>
+                              {b.items_count} parts · {b.status}
+                            </div>
+                          </div>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 800, color: "#065f46", fontSize: "0.84rem" }}>
+                            {formatBdt(b.actual_spent_bdt > 0 ? b.actual_spent_bdt : b.est_to_buy_bdt)}
+                            <ExternalLink size={13} />
+                          </span>
+                        </Link>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Reserved Lab Gear */}
+                  {activeTask.reservedParts.length > 0 && (
+                    <div className={styles.drawerSection}>
+                      <div className={styles.sectionLabel}>
+                        <span><Cpu size={12} style={{ marginRight: 4 }} /> Reserved Hardware</span>
+                      </div>
+                      {activeTask.reservedParts.map((rp, i) => (
+                        <div key={`${rp.partId}_${i}`} style={{ fontSize: "0.83rem", display: "flex", justifyContent: "space-between" }}>
+                          <strong>{rp.partName}</strong>
+                          <span style={{ color: "#1d4ed8", fontWeight: 700 }}>{rp.quantity} pcs</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Comments & Updates */}
+                  <div className={styles.drawerSection}>
+                    <div className={styles.sectionLabel}>
+                      <span>Comments ({activeTask.comments.length})</span>
+                    </div>
+                    {activeTask.comments.length === 0 ? (
+                      <div style={{ fontSize: "0.8rem", color: "#6f665e" }}>No comments yet.</div>
+                    ) : (
+                      <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                        {activeTask.comments.map((cm) => (
+                          <div key={cm.id} className={styles.commentItem}>
+                            <div className={styles.commentMeta}>
+                              <strong style={{ color: "#27211d" }}>{cm.author_name}</strong>
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                {cm.created_at
+                                  ? new Date(cm.created_at).toLocaleString([], {
+                                      month: "short",
+                                      day: "numeric",
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    })
+                                  : ""}
+                                {(isManager || cm.author_uid === user?.uid) && !cm.id.startsWith("legacy_") && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteComment(cm.id)}
+                                    style={{ background: "none", border: "none", color: "#b91c1c", cursor: "pointer", padding: 0 }}
+                                    aria-label="Delete comment"
+                                  >
+                                    <Trash2 size={11} />
+                                  </button>
+                                )}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: "0.83rem", color: "#27211d", whiteSpace: "pre-wrap" }}>
+                              {cm.body}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <form onSubmit={handleAddComment} style={{ display: "flex", gap: "0.45rem" }}>
+                      <input
+                        className={styles.input}
+                        placeholder="Write an update or question..."
+                        value={newCommentBody}
+                        onChange={(e) => setNewCommentBody(e.target.value)}
+                      />
+                      <button type="submit" className={styles.primaryBtn} disabled={!newCommentBody.trim()}>
+                        <ArrowRight size={14} /> Post
+                      </button>
+                    </form>
+                  </div>
+                </>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Centered Create Task Modal */}
+      {createOpen && (
+        <div className={styles.modalOverlay} onClick={() => setCreateOpen(false)}>
+          <form className={styles.modalBox} onClick={(e) => e.stopPropagation()} onSubmit={handleCreateTask}>
             <div className={styles.modalHeader}>
-              <h3 className={styles.modalTitle}>
-                <Pencil size={18} style={{ color: "#9c6f18" }} />
-                Edit Task &amp; Notify Members
-              </h3>
-              <button
-                type="button"
-                onClick={handleCloseEditModal}
-                className={styles.modalCloseBtn}
-                title="Close"
-              >
+              <h2 className={styles.modalTitle}>New Task</h2>
+              <button type="button" className={styles.closeBtn} onClick={() => setCreateOpen(false)} aria-label="Close">
                 <X size={16} />
               </button>
             </div>
 
-            <form onSubmit={handleSaveEditTask} className={styles.formGrid}>
-              <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
-                <label className={styles.label}>Task Title *</label>
-                <input
-                  type="text"
-                  className={styles.input}
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  required
-                />
-              </div>
+            <div>
+              <label className={styles.label}>Title *</label>
+              <input
+                required
+                className={styles.input}
+                placeholder="Task title"
+                value={cTitle}
+                onChange={(e) => setCTitle(e.target.value)}
+              />
+            </div>
 
-              <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
-                <label className={styles.label}>Task Description &amp; Acceptance Criteria *</label>
-                <textarea
-                  className={styles.input}
-                  value={editDescription}
-                  onChange={(e) => setEditDescription(e.target.value)}
-                  required
-                  style={{ minHeight: "85px", resize: "vertical" }}
-                />
-              </div>
+            <div>
+              <label className={styles.label}>Description</label>
+              <textarea
+                className={styles.textarea}
+                rows={3}
+                placeholder="Details or requirements..."
+                value={cDesc}
+                onChange={(e) => setCDesc(e.target.value)}
+              />
+            </div>
 
-              <div className={styles.formGroup}>
+            <div className={styles.formGrid2}>
+              <div>
                 <label className={styles.label}>Priority</label>
-                <select
-                  className={styles.input}
-                  value={editPriority}
-                  onChange={(e) => setEditPriority(e.target.value as TaskPriority)}
-                >
+                <select className={styles.select} value={cPriority} onChange={(e) => setCPriority(e.target.value as TaskPriorityLevel)}>
                   <option value="Low">Low</option>
                   <option value="Medium">Medium</option>
                   <option value="High">High</option>
                   <option value="Critical">Critical</option>
                 </select>
               </div>
-
-              <div className={styles.formGroup}>
-                <label className={styles.label}>Target Due Date</label>
-                <input
-                  type="date"
-                  className={styles.input}
-                  value={editDueDate}
-                  onChange={(e) => setEditDueDate(e.target.value)}
-                />
+              <div>
+                <label className={styles.label}>Due Date</label>
+                <input type="date" className={styles.input} value={cDueDate} onChange={(e) => setCDueDate(e.target.value)} />
               </div>
+            </div>
 
-              {/* Assignment Quick Toggle */}
-              <div className={styles.formGroup} style={{ gridColumn: "1 / -1" }}>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    marginBottom: "0.4rem",
+            <div className={styles.formGrid2}>
+              <div>
+                <label className={styles.label}>Competition</label>
+                <select
+                  className={styles.select}
+                  value={cCompId}
+                  onChange={(e) => {
+                    setCCompId(e.target.value);
+                    setCSegmentId("");
                   }}
                 >
-                  <label className={styles.label} style={{ margin: 0 }}>
-                    Assigned Member(s)
-                  </label>
-                  <label
-                    style={{
-                      fontSize: "0.78rem",
-                      color: "#6f665e",
-                      cursor: "pointer",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "0.3rem",
+                  <option value="">General Lab</option>
+                  {competitions.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={styles.label}>Squad / Segment</label>
+                <select className={styles.select} value={cSegmentId} onChange={(e) => setCSegmentId(e.target.value)} disabled={!cCompId}>
+                  <option value="">All / Shared</option>
+                  {createSegments.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Assignees Picker */}
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.3rem", flexWrap: "wrap", gap: "0.4rem" }}>
+                <label className={styles.label} style={{ margin: 0 }}>Assign To *</label>
+                <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className={`${styles.filterPill} ${cIsGeneral ? styles.filterPillActive : ""}`}
+                    style={{ padding: "0.22rem 0.6rem", fontSize: "0.73rem" }}
+                    onClick={() => {
+                      setCIsGeneral(true);
+                      setCSelectedEmails([]);
                     }}
                   >
-                    <input
-                      type="checkbox"
-                      checked={editIsGeneralTask}
-                      onChange={(e) => {
-                        setEditIsGeneralTask(e.target.checked);
-                        if (e.target.checked) setEditSelectedMemberEmails(["GENERAL"]);
-                      }}
-                    />
-                    Open to All Members (GENERAL)
-                  </label>
+                    Open to All Members
+                  </button>
+                  {cCompId && (
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      style={{ minHeight: 28, padding: "0.18rem 0.55rem", fontSize: "0.72rem" }}
+                      onClick={handleAssignSquad}
+                    >
+                      <Users size={12} /> Assign Competition Squad
+                    </button>
+                  )}
                 </div>
+              </div>
 
-                {!editIsGeneralTask && (
-                  <div className={styles.memberListScroll} style={{ maxHeight: "150px" }}>
-                    {members.map((m) => {
-                      const isSel = editSelectedMemberEmails.includes(m.email);
+              {!cIsGeneral && (
+                <div className={styles.memberBox}>
+                  {cSelectedEmails.length > 0 && (
+                    <div className={styles.chipRow}>
+                      {cSelectedEmails.map((em) => {
+                        const m = members.find((x) => x.email === em);
+                        return (
+                          <span key={em} className={styles.chip}>
+                            {m?.name || em.split("@")[0]}
+                            <button
+                              type="button"
+                              onClick={() => setCSelectedEmails((prev) => prev.filter((x) => x !== em))}
+                              style={{ background: "none", border: "none", color: "#84243a", cursor: "pointer", padding: 0 }}
+                            >
+                              <X size={11} />
+                            </button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <input
+                    className={styles.input}
+                    style={{ background: "#fff" }}
+                    placeholder="Filter members..."
+                    value={cMemberSearch}
+                    onChange={(e) => setCMemberSearch(e.target.value)}
+                  />
+                  <div className={styles.memberList}>
+                    {filteredModalMembers.map((m) => {
+                      const on = cSelectedEmails.includes(m.email);
                       return (
                         <div
-                          key={m.id}
-                          className={styles.memberOptionRow}
-                          onClick={() => {
-                            setEditSelectedMemberEmails((prev) =>
-                              prev.includes(m.email)
-                                ? prev.filter((e) => e !== m.email)
-                                : [...prev, m.email]
-                            );
-                          }}
+                          key={m.email}
+                          className={`${styles.memberRow} ${on ? styles.memberRowSelected : ""}`}
+                          onClick={() =>
+                            setCSelectedEmails((prev) =>
+                              prev.includes(m.email) ? prev.filter((x) => x !== m.email) : [...prev, m.email]
+                            )
+                          }
                         >
-                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                            <div
-                              style={{
-                                width: 16,
-                                height: 16,
-                                borderRadius: 4,
-                                border: "1px solid #dfd7cc",
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                background: isSel ? "#84243a" : "#fff",
-                                color: "#fff",
-                              }}
-                            >
-                              {isSel && <Check size={12} />}
+                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0 }}>
+                            <input type="checkbox" checked={on} readOnly />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, color: "#27211d" }}>{m.name}</div>
+                              <div style={{ fontSize: "0.72rem", color: "#6f665e" }}>{m.email}</div>
                             </div>
-                            <span style={{ fontSize: "0.82rem", fontWeight: 600 }}>
-                              {m.name || m.username || m.email}
-                            </span>
                           </div>
-                          <span style={{ fontSize: "0.74rem", color: "#8c827a" }}>
-                            {m.email}
-                          </span>
+                          {m.role === "admin" && (
+                            <span className={styles.compTag}>Admin</span>
+                          )}
                         </div>
                       );
                     })}
                   </div>
-                )}
-              </div>
-
-              <div
-                style={{
-                  gridColumn: "1 / -1",
-                  display: "flex",
-                  gap: "0.75rem",
-                  marginTop: "0.5rem",
-                }}
-              >
-                <button
-                  type="submit"
-                  className={styles.submitBtn}
-                  disabled={isUpdating}
-                  style={{ flex: 1 }}
-                >
-                  {isUpdating ? "Saving & Notifying..." : "Save Changes & Notify Assignees"}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCloseEditModal}
-                  className={styles.viewToggleBtn}
-                  style={{ padding: "0.75rem 1.25rem" }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Task Detail & Queries Modal (Opened when clicking any compact task card) */}
-      {viewingTask && (
-        <div className={styles.modalOverlay} onClick={() => setViewingTask(null)}>
-          <div
-            className={styles.modalCard}
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-label="Task Details and Queries"
-            style={{ maxWidth: "620px" }}
-          >
-            <div className={styles.modalHeader}>
-              <div>
-                <h3 className={styles.modalTitle} style={{ fontSize: "1.15rem" }}>
-                  {viewingTask.title}
-                </h3>
-                <div style={{ display: "flex", gap: "0.45rem", alignItems: "center", marginTop: "0.25rem", flexWrap: "wrap" }}>
-                  <span
-                    className={styles.priorityBadge}
-                    style={{
-                      background: getPriorityStyle(viewingTask.priority).bg,
-                      color: getPriorityStyle(viewingTask.priority).color,
-                    }}
-                  >
-                    {viewingTask.priority}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: "0.72rem",
-                      padding: "0.14rem 0.5rem",
-                      borderRadius: "99px",
-                      background: "#f3f0ea",
-                      color: "#4a4039",
-                      fontWeight: 700,
-                    }}
-                  >
-                    Stage: {viewingTask.stage.replace("_", " ").toUpperCase()}
-                  </span>
-                  {viewingTask.dueDate && (
-                    <span style={{ fontSize: "0.75rem", color: "#991b1b", fontWeight: 700 }}>
-                      📅 Due: {viewingTask.dueDate}
-                    </span>
-                  )}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setViewingTask(null)}
-                className={styles.modalCloseBtn}
-                title="Close"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
-              {/* Student / School / Budget Info if linked from WhatsApp */}
-              {(viewingTask.studentName || viewingTask.schoolName || viewingTask.classGrade || viewingTask.budgetBdt) && (
-                <div
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: "0.5rem",
-                    padding: "0.65rem 0.8rem",
-                    borderRadius: "10px",
-                    background: "#faf8f5",
-                    border: "1px solid #e6dfd5",
-                    fontSize: "0.78rem",
-                  }}
-                >
-                  {viewingTask.studentName && (
-                    <span>
-                      👤 <strong>Student:</strong> {viewingTask.studentName}
-                    </span>
-                  )}
-                  {(viewingTask.classGrade || viewingTask.schoolName) && (
-                    <span>
-                      🏫 <strong>Class/School:</strong> {[viewingTask.classGrade, viewingTask.schoolName].filter(Boolean).join(" • ")}
-                    </span>
-                  )}
-                  {viewingTask.budgetBdt && (
-                    <span>
-                      💰 <strong>Budget:</strong> {viewingTask.budgetBdt} BDT
-                    </span>
-                  )}
                 </div>
               )}
-
-              {/* Full Task Description */}
-              <div>
-                <div style={{ fontSize: "0.76rem", fontWeight: 800, color: "#6f665e", marginBottom: "0.3rem", textTransform: "uppercase" }}>
-                  Project Details &amp; Requirements
-                </div>
-                <div
-                  style={{
-                    padding: "0.8rem",
-                    borderRadius: "10px",
-                    background: "#fff",
-                    border: "1px solid #e6dfd5",
-                    fontSize: "0.85rem",
-                    color: "#27211d",
-                    whiteSpace: "pre-wrap",
-                    lineHeight: 1.5,
-                  }}
-                >
-                  {viewingTask.description || "No additional description provided."}
-                </div>
-              </div>
-
-              {/* Assignees & Stage Actions */}
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "0.5rem",
-                  padding: "0.65rem 0.8rem",
-                  borderRadius: "10px",
-                  background: "#f8f6f2",
-                  border: "1px solid #eee7de",
-                }}
-              >
-                <div style={{ fontSize: "0.8rem", color: "#27211d" }}>
-                  <strong>Assigned To: </strong>
-                  {viewingTask.assignedTo === "GENERAL"
-                    ? "📢 All Members (Open Task)"
-                    : viewingTask.assignedToName || viewingTask.assignedTo}
-                </div>
-
-                <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
-                  {viewingTask.stage !== "in_progress" && viewingTask.stage !== "completed" && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleMoveStage(viewingTask.id, "in_progress");
-                        setViewingTask({ ...viewingTask, stage: "in_progress" });
-                      }}
-                      className={styles.stageBtn}
-                    >
-                      Start Sprint
-                    </button>
-                  )}
-                  {viewingTask.stage === "in_progress" && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleMoveStage(viewingTask.id, "in_review");
-                        setViewingTask({ ...viewingTask, stage: "in_review" });
-                      }}
-                      className={styles.stageBtn}
-                    >
-                      Submit Review
-                    </button>
-                  )}
-                  {viewingTask.stage !== "completed" && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleMoveStage(viewingTask.id, "completed");
-                        setViewingTask({ ...viewingTask, stage: "completed" });
-                      }}
-                      className={styles.completeBtn}
-                    >
-                      ✓ Complete
-                    </button>
-                  )}
-                  {role === "admin" && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const t = viewingTask;
-                        setViewingTask(null);
-                        handleOpenEditModal(t);
-                      }}
-                      className={styles.stageBtn}
-                    >
-                      Edit / Assign Members
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Attached Project BOM (Bills of Material) Section */}
-              {(() => {
-                const bomAttachment = (viewingTask.attachments || []).find((a: any) => a && a.type === "project_bom");
-                return (
-                  <div style={{ borderTop: "1px solid #eee7de", paddingTop: "0.75rem", marginBottom: "0.85rem" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.45rem", flexWrap: "wrap", gap: "0.5rem" }}>
-                      <div style={{ fontSize: "0.82rem", fontWeight: 800, color: "#27211d", display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                        <Layers size={14} color="#7A1C24" />
-                        <span>📋 Project Bill of Materials (BOM)</span>
-                      </div>
-                      <Link
-                        href={
-                          bomAttachment?.projectId
-                            ? `/dashboard/bom?mode=task&projectId=${encodeURIComponent(bomAttachment.projectId)}`
-                            : `/dashboard/bom?mode=task&taskId=${encodeURIComponent(viewingTask.id)}&taskTitle=${encodeURIComponent(viewingTask.title)}`
-                        }
-                        style={{
-                          fontSize: "0.74rem",
-                          fontWeight: 700,
-                          color: "#7A1C24",
-                          textDecoration: "none",
-                          padding: "0.22rem 0.55rem",
-                          borderRadius: "6px",
-                          border: "1px solid #7A1C24",
-                          background: "#fff",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "0.3rem",
-                        }}
-                      >
-                        <span>{bomAttachment ? "Edit in BOM →" : "+ Create & Attach BOM"}</span>
-                        <ExternalLink size={12} />
-                      </Link>
-                    </div>
-
-                    {!bomAttachment ? (
-                      <div
-                        style={{
-                          padding: "0.6rem 0.85rem",
-                          borderRadius: "8px",
-                          background: "#faf8f5",
-                          border: "1px dashed #dfd7cc",
-                          fontSize: "0.76rem",
-                          color: "#7c7067",
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                        }}
-                      >
-                        <span>No component bill attached yet. Members can calculate and attach parts in the BOM.</span>
-                      </div>
-                    ) : (
-                      <div
-                        style={{
-                          borderRadius: "8px",
-                          border: "1px solid #e6dfd5",
-                          background: "#fff",
-                          overflow: "hidden",
-                        }}
-                      >
-                        <div
-                          style={{
-                            padding: "0.45rem 0.75rem",
-                            background: "#fdfbf7",
-                            borderBottom: "1px solid #eee7de",
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            fontSize: "0.76rem",
-                            flexWrap: "wrap",
-                            gap: "0.5rem",
-                          }}
-                        >
-                          <div>
-                            <strong>{bomAttachment.projectName || "Project BOM"}</strong> ({bomAttachment.itemsCount || bomAttachment.items?.length || 0} parts)
-                          </div>
-                          <div style={{ fontWeight: 800, color: "#065f46" }}>
-                            Total Budget: ৳{Number(bomAttachment.totalCost || viewingTask.budgetBdt || 0).toLocaleString()} BDT
-                          </div>
-                        </div>
-
-                        <div style={{ maxHeight: "150px", overflowY: "auto" }}>
-                          <table style={{ width: "100%", fontSize: "0.75rem", borderCollapse: "collapse", textAlign: "left" }}>
-                            <thead style={{ background: "#f8f6f2", color: "#6f665e" }}>
-                              <tr>
-                                <th style={{ padding: "0.35rem 0.6rem" }}>Component</th>
-                                <th style={{ padding: "0.35rem 0.6rem" }}>Category</th>
-                                <th style={{ padding: "0.35rem 0.6rem" }}>Qty</th>
-                                <th style={{ padding: "0.35rem 0.6rem" }}>Unit (৳)</th>
-                                <th style={{ padding: "0.35rem 0.6rem" }}>Total (৳)</th>
-                                <th style={{ padding: "0.35rem 0.6rem" }}>Status</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {(bomAttachment.items || []).map((it: any, i: number) => (
-                                <tr key={i} style={{ borderBottom: "1px solid #f2ede4" }}>
-                                  <td style={{ padding: "0.35rem 0.6rem", fontWeight: 600 }}>{it.name}</td>
-                                  <td style={{ padding: "0.35rem 0.6rem", color: "#6f665e" }}>{it.category || "General"}</td>
-                                  <td style={{ padding: "0.35rem 0.6rem" }}>{it.quantity}</td>
-                                  <td style={{ padding: "0.35rem 0.6rem" }}>৳{it.price}</td>
-                                  <td style={{ padding: "0.35rem 0.6rem", fontWeight: 700, color: "#7A1C24" }}>৳{it.totalCost}</td>
-                                  <td style={{ padding: "0.35rem 0.6rem" }}>
-                                    <span
-                                      style={{
-                                        fontSize: "0.68rem",
-                                        fontWeight: 600,
-                                        padding: "0.1rem 0.35rem",
-                                        borderRadius: "4px",
-                                        background: it.status === "In Stock" ? "#d1fae5" : "#fee2e2",
-                                        color: it.status === "In Stock" ? "#065f46" : "#b91c1c",
-                                      }}
-                                    >
-                                      {it.status || "Needed"}
-                                    </span>
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-
-              {/* Task Queries & Updated Instructions Thread */}
-              <div style={{ borderTop: "1px solid #eee7de", paddingTop: "0.75rem" }}>
-                <div style={{ fontSize: "0.82rem", fontWeight: 800, color: "#27211d", marginBottom: "0.45rem" }}>
-                  💬 Task Queries &amp; Updated Instructions
-                </div>
-
-                <div
-                  style={{
-                    maxHeight: "170px",
-                    overflowY: "auto",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "0.45rem",
-                    marginBottom: "0.6rem",
-                  }}
-                >
-                  {(viewingTask.attachments || []).filter((a: any) => a && a.text).length === 0 ? (
-                    <div style={{ fontSize: "0.76rem", color: "#7c7067", padding: "0.5rem 0" }}>
-                      No queries or updated instructions yet. Members can ask questions here, or Mahir can post updates (e.g., &quot;Work on this part, forget the last query&quot;).
-                    </div>
-                  ) : (
-                    (viewingTask.attachments || [])
-                      .filter((a: any) => a && a.text)
-                      .map((q: any, idx: number) => (
-                        <div
-                          key={q.id || idx}
-                          style={{
-                            padding: "0.55rem 0.7rem",
-                            borderRadius: "8px",
-                            background: "#faf8f5",
-                            border: "1px solid #e6dfd5",
-                            fontSize: "0.8rem",
-                          }}
-                        >
-                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.7rem", color: "#6f665e", marginBottom: "0.2rem" }}>
-                            <strong>{q.author || "Team Member"}</strong>
-                            <span>
-                              {q.createdAt
-                                ? new Date(q.createdAt).toLocaleString([], {
-                                    month: "short",
-                                    day: "numeric",
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })
-                                : ""}
-                            </span>
-                          </div>
-                          <div style={{ color: "#27211d", whiteSpace: "pre-wrap" }}>{q.text}</div>
-                        </div>
-                      ))
-                  )}
-                </div>
-
-                <form onSubmit={handlePostTaskQuery} style={{ display: "flex", gap: "0.5rem" }}>
-                  <input
-                    type="text"
-                    className={styles.input}
-                    value={newQueryText}
-                    onChange={(e) => setNewQueryText(e.target.value)}
-                    placeholder="Add a note or update..."
-                    style={{ flex: 1, fontSize: "0.82rem", padding: "0.5rem 0.75rem" }}
-                  />
-                  <button
-                    type="submit"
-                    disabled={isPostingQuery || !newQueryText.trim()}
-                    className={styles.submitBtn}
-                    style={{ width: "auto", padding: "0.5rem 1rem", fontSize: "0.8rem" }}
-                  >
-                    {isPostingQuery ? "Posting..." : "Post Note"}
-                  </button>
-                </form>
-              </div>
             </div>
-          </div>
+
+            <div>
+              <label className={styles.label}>Initial Checklist Items (one per line)</label>
+              <textarea
+                className={styles.textarea}
+                rows={2}
+                placeholder="One item per line"
+                value={cChecklistText}
+                onChange={(e) => setCChecklistText(e.target.value)}
+              />
+            </div>
+
+            <details className={styles.detailsBox}>
+              <summary>Optional: Link BOM &amp; Reserve Lab Hardware</summary>
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem", marginTop: "0.65rem" }}>
+                <div>
+                  <label className={styles.label}>Link Existing Project BOM</label>
+                  <select className={styles.select} style={{ background: "#fff" }} value={cBomId} onChange={(e) => setCBomId(e.target.value)}>
+                    <option value="">None</option>
+                    {boms.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className={styles.formGrid2}>
+                  <div>
+                    <label className={styles.label}>Reserve Lab Component</label>
+                    <select className={styles.select} style={{ background: "#fff" }} value={cReservePartId} onChange={(e) => setCReservePartId(e.target.value)}>
+                      <option value="">None</option>
+                      {inventory.map((it) => (
+                        <option key={it.id} value={it.id} disabled={it.quantity <= 0}>
+                          {it.name} ({it.quantity} on shelf)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={styles.label}>Quantity</label>
+                    <input
+                      type="number"
+                      min={1}
+                      className={styles.input}
+                      style={{ background: "#fff" }}
+                      value={cReserveQty}
+                      disabled={!cReservePartId}
+                      onChange={(e) => setCReserveQty(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                    />
+                  </div>
+                </div>
+                {cReservePartId && (
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.78rem", color: "#5c534b" }}>
+                    <input type="checkbox" checked={cAutoReserve} onChange={(e) => setCAutoReserve(e.target.checked)} />
+                    Deduct from shelf &amp; create Equipment Checkout record
+                  </label>
+                )}
+              </div>
+            </details>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
+              <button type="button" className={styles.secondaryBtn} onClick={() => setCreateOpen(false)}>
+                Cancel
+              </button>
+              <button type="submit" className={styles.primaryBtn} disabled={creating}>
+                {creating ? "Creating..." : "Create Task"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
