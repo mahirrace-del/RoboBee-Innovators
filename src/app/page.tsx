@@ -503,7 +503,15 @@ export default function Home() {
             </p>
           </div>
 
-          <div className={styles.competitionsGrid}>
+          <div
+            className={`${styles.competitionsGrid} ${
+              competitions.length === 1
+                ? styles.competitionsGridSingle
+                : competitions.length === 2
+                  ? styles.competitionsGridDouble
+                  : ""
+            }`}
+          >
             {competitions.map((comp) => (
               <CompetitionCard
                 key={comp.id}
@@ -675,7 +683,7 @@ export default function Home() {
           ========================================================================= */}
       {selectedComp && (
         <div className={styles.modalOverlay} onClick={handleCloseRegistration}>
-          <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+          <div className={styles.modalCard} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <button
               className={styles.modalCloseBtn}
               onClick={handleCloseRegistration}
@@ -715,7 +723,7 @@ export default function Home() {
                 </p>
 
                 {regError && (
-                  <div style={{ padding: "0.75rem 1rem", borderRadius: "10px", background: "rgba(239, 68, 68, 0.15)", border: "1px solid rgba(239, 68, 68, 0.35)", color: "#FCA5A5", fontSize: "0.88rem", marginBottom: "1.2rem" }}>
+                  <div style={{ padding: "0.75rem 1rem", borderRadius: "10px", background: "#fdf2f1", border: "1px solid #efc2be", color: "#b91c1c", fontSize: "0.88rem", fontWeight: 600, marginBottom: "1.2rem" }}>
                     {regError}
                   </div>
                 )}
@@ -748,7 +756,7 @@ export default function Home() {
                                 )}
                               </div>
                               {normalizeSegmentCost(seg).hasBreakdown && (
-                                <div style={{ fontSize: "0.74rem", color: "#F4B304", fontWeight: 700, marginTop: "0.18rem" }}>
+                                <div style={{ fontSize: "0.74rem", color: "#865d10", fontWeight: 700, marginTop: "0.18rem" }}>
                                   {formatCostLine(seg)}
                                 </div>
                               )}
@@ -819,36 +827,38 @@ export default function Home() {
                         />
                       </div>
 
-                      {/* Institution & Team Name */}
-                      <div className={styles.modalTwoColGrid}>
-                        <div className={styles.modalFormGroup}>
-                          <label className={styles.modalLabel}>
-                            School / College / Univ {isInstRequired ? "*" : ""}
-                          </label>
-                          <input
-                            type="text"
-                            required={isInstRequired}
-                            placeholder="e.g. Narayanganj Govt. College"
-                            value={regInstitution}
-                            onChange={(e) => setRegInstitution(e.target.value)}
-                            className={styles.modalInput}
-                          />
-                        </div>
+                      {/* Institution & Team Name (Strictly Admin-Configured) */}
+                      {(isInstRequired || isTeamRequired) && (
+                        <div className={styles.modalTwoColGrid}>
+                          {isInstRequired && (
+                            <div className={styles.modalFormGroup}>
+                              <label className={styles.modalLabel}>School / College / Univ *</label>
+                              <input
+                                type="text"
+                                required
+                                placeholder="e.g. Narayanganj Govt. College"
+                                value={regInstitution}
+                                onChange={(e) => setRegInstitution(e.target.value)}
+                                className={styles.modalInput}
+                              />
+                            </div>
+                          )}
 
-                        <div className={styles.modalFormGroup}>
-                          <label className={styles.modalLabel}>
-                            Team / Robot Name {isTeamRequired ? "*" : ""}
-                          </label>
-                          <input
-                            type="text"
-                            required={isTeamRequired}
-                            placeholder="e.g. TurboBee MK-1"
-                            value={regTeamName}
-                            onChange={(e) => setRegTeamName(e.target.value)}
-                            className={styles.modalInput}
-                          />
+                          {isTeamRequired && (
+                            <div className={styles.modalFormGroup}>
+                              <label className={styles.modalLabel}>Team / Robot Name *</label>
+                              <input
+                                type="text"
+                                required
+                                placeholder="e.g. TurboBee MK-1"
+                                value={regTeamName}
+                                onChange={(e) => setRegTeamName(e.target.value)}
+                                className={styles.modalInput}
+                              />
+                            </div>
+                          )}
                         </div>
-                      </div>
+                      )}
 
                       {/* Extra Admin-Configured Fields */}
                       {extraFieldKeys.map((fieldKey) => {
@@ -953,16 +963,19 @@ export default function Home() {
                   );
                 })()}
 
-                {/* Notes */}
-                <div className={styles.modalFormGroup}>
-                  <label className={styles.modalLabel}>Robot Specifications or Special Notes</label>
-                  <textarea
-                    placeholder="e.g. Arduino Nano based, 2-wheel drive, dual IR sensors..."
-                    value={regNotes}
-                    onChange={(e) => setRegNotes(e.target.value)}
-                    className={styles.modalTextarea}
-                  />
-                </div>
+                {/* Notes (Only if projectDetails enabled) */}
+                {getCompetitionRequiredFields(selectedComp).includes("projectDetails") && (
+                  <div className={styles.modalFormGroup}>
+                    <label className={styles.modalLabel}>Robot Specifications / Project Details *</label>
+                    <textarea
+                      required
+                      placeholder="e.g. Arduino Nano based, 2-wheel drive, dual IR sensors..."
+                      value={regNotes}
+                      onChange={(e) => setRegNotes(e.target.value)}
+                      className={styles.modalTextarea}
+                    />
+                  </div>
+                )}
 
                 {/* Optional Payment Proof for Paid Categories */}
                 {(() => {
@@ -970,11 +983,11 @@ export default function Home() {
                   const cost = normalizeSegmentCost(chosen);
                   if (cost.totalFeeBdt <= 0) return null;
                   return (
-                    <div className={styles.modalFormGroup} style={{ padding: "0.85rem", borderRadius: 10, border: "1px solid rgba(244, 179, 4, 0.35)", background: "rgba(244, 179, 4, 0.08)" }}>
-                      <label className={styles.modalLabel}>
-                        Optional Payment Proof — {formatCostLine(chosen)}
+                    <div className={styles.modalFormGroup} style={{ padding: "0.95rem", borderRadius: 11, border: "1px solid #e2c278", background: "#fef7e6" }}>
+                      <label className={styles.modalLabel} style={{ color: "#4a3510" }}>
+                        Payment Instructions &amp; Optional Proof — {formatCostLine(chosen)}
                       </label>
-                      <div style={{ fontSize: "0.76rem", color: "#CBD5E1", marginBottom: "0.55rem" }}>
+                      <div style={{ fontSize: "0.8rem", color: "#4a3510", lineHeight: 1.5, marginBottom: "0.65rem" }}>
                         {selectedComp.paymentInstructions || "Send Money to RoboBee bKash: 01902821018 (Personal) or pay later via WhatsApp confirmation."}
                       </div>
                       <div className={styles.modalTwoColGrid}>
@@ -986,18 +999,20 @@ export default function Home() {
                           <option value="bKash">bKash (01902821018)</option>
                           <option value="Cash">Cash at Lab</option>
                         </select>
-                        <input
-                          type="text"
-                          className={styles.modalInput}
-                          placeholder="bKash TrxID (optional now)"
-                          value={regTrxId}
-                          onChange={(e) => setRegTrxId(e.target.value)}
-                        />
+                        {regPaymentMethod === "bKash" && (
+                          <input
+                            type="text"
+                            className={styles.modalInput}
+                            placeholder="bKash TrxID (optional now)"
+                            value={regTrxId}
+                            onChange={(e) => setRegTrxId(e.target.value)}
+                          />
+                        )}
                       </div>
                       <input
                         type="file"
                         accept="image/*"
-                        style={{ marginTop: "0.55rem", fontSize: "0.75rem", color: "#CBD5E1" }}
+                        style={{ marginTop: "0.6rem", fontSize: "0.78rem", color: "#4a3510" }}
                         onChange={async (e) => {
                           const f = e.target.files?.[0];
                           if (!f) { setRegReceiptDataUrl(null); return; }

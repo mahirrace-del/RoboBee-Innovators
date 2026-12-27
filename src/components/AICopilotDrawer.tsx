@@ -546,12 +546,12 @@ export function AICopilotDrawer() {
           opacity: 1;
           box-shadow: 0 8px 22px rgba(107, 15, 36, 0.36);
         }
-        @media (max-width: 768px) {
+        @media (max-width: 1023px) {
           .robobee-ai-fab {
-            bottom: 4.85rem;
-            right: 0.85rem;
-            width: 38px;
-            height: 38px;
+            bottom: 5.1rem;
+            right: 0.9rem;
+            width: 40px;
+            height: 40px;
           }
         }
         @keyframes spin {

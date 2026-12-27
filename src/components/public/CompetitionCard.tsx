@@ -1,8 +1,10 @@
-import { CalendarDays, MapPin, Trophy, ArrowRight, Award, Clock, BookOpen } from "lucide-react";
+import Link from "next/link";
+import { CalendarDays, MapPin, Trophy, ArrowRight, Award, Clock, BookOpen, Building2, Users } from "lucide-react";
 import styles from "./public-cards.module.css";
 import type { CustomCompetitionField } from "@/lib/competitionFormFields";
 import {
   formatCostLine,
+  formatTeamSize,
   getRegistrationDeadlineMeta,
   normalizeSegmentCost,
 } from "@/lib/competitionTypes";
@@ -25,6 +27,7 @@ export interface Segment {
 export interface CompetitionCardItem {
   id: string;
   name: string;
+  organizer?: string;
   mode?: "delegation" | "hosted";
   date?: string;
   endDate?: string;
@@ -47,80 +50,100 @@ export interface CompetitionCardItem {
 
 interface CompetitionCardProps {
   comp: CompetitionCardItem;
-  onRegister: (comp: CompetitionCardItem) => void;
+  onRegister?: (comp: CompetitionCardItem) => void;
 }
 
-export function CompetitionCard({ comp, onRegister }: CompetitionCardProps) {
+export function CompetitionCard({ comp }: CompetitionCardProps) {
   const segments = Array.isArray(comp.segments) && comp.segments.length
     ? comp.segments
     : [{ id: "default", name: comp.name || "General Contest", fee: comp.fee || 0, maxParticipants: comp.maxParticipants || 30 }];
 
   const isCompleted = comp.status === "Completed";
   const deadlineMeta = getRegistrationDeadlineMeta(comp.registrationDeadline, comp.status);
+  const modeLabel = isCompleted
+    ? "Past tournament archive"
+    : comp.mode === "hosted"
+      ? "RoboBee Hosted Tournament"
+      : "Delegation Squad";
 
   return (
     <article className={styles.competitionCard}>
       <div className={styles.competitionTop}>
-        <div>
+        <div style={{ minWidth: 0 }}>
           <div className={styles.eyebrow}>
-            <Trophy size={14} />{" "}
-            {isCompleted ? "Past tournament archive" : comp.mode === "hosted" ? "RoboBee Hosted Tournament" : "Open tournament"}
+            <Trophy size={14} /> {modeLabel}
           </div>
           <h3>{comp.name}</h3>
+          {comp.organizer && (
+            <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", marginTop: "0.35rem", fontSize: "0.8rem", color: "#655d55", fontWeight: 600 }}>
+              <Building2 size={13} color="#7c293b" style={{ flexShrink: 0 }} />
+              <span>{comp.organizer}</span>
+            </div>
+          )}
         </div>
         <div className={styles.competitionIcon}><Trophy size={21} /></div>
       </div>
 
-      <div className={styles.competitionMeta} style={{ flexWrap: "wrap" }}>
-        <span><CalendarDays size={15} />{comp.date || "Date TBD"}{comp.endDate ? ` – ${comp.endDate}` : ""}</span>
-        <span><MapPin size={15} />{comp.location || "Club arena"}</span>
+      <div className={styles.competitionMeta} style={{ margin: "16px 0" }}>
+        <span><CalendarDays size={15} color="#7c293b" />{comp.date || "Date TBD"}{comp.endDate ? ` – ${comp.endDate}` : ""}</span>
+        {comp.eventHours && <span><Clock size={15} color="#7c293b" />{comp.eventHours}</span>}
+        <span><MapPin size={15} color="#7c293b" />{comp.location || "Club arena"}</span>
         {Number(comp.prizePoolBdt || 0) > 0 && (
-          <span><Award size={15} />Prize Pool: ৳{Number(comp.prizePoolBdt).toLocaleString("en-US")}</span>
+          <span><Award size={15} color="#9c6f18" />Prize Pool: ৳{Number(comp.prizePoolBdt).toLocaleString("en-US")}</span>
         )}
         {deadlineMeta && !isCompleted && (
-          <span><Clock size={15} />{deadlineMeta.label}</span>
+          <span style={{ color: deadlineMeta.expired ? "#6f665e" : deadlineMeta.urgent ? "#b91c1c" : "#1d4ed8", fontWeight: 700 }}>
+            <Clock size={15} />{deadlineMeta.label}
+          </span>
+        )}
+        {comp.eligibility && (
+          <span><Users size={15} color="#655d55" />{comp.eligibility}</span>
         )}
       </div>
 
       {comp.description && <p className={styles.competitionDescription}>{comp.description}</p>}
 
-      <p className={styles.segmentHeading}>Categories &amp; transparent costing</p>
+      <p className={styles.segmentHeading}>Categories &amp; transparent costing ({segments.length})</p>
       <div className={styles.segments}>
         {segments.map((segment) => {
           const cost = normalizeSegmentCost(segment);
           return (
-            <span className={styles.segment} key={segment.id} style={{ flexDirection: "column", alignItems: "flex-start", gap: "0.18rem" }}>
-              <span style={{ display: "flex", alignItems: "center", gap: "0.45rem", width: "100%", justifyContent: "space-between" }}>
-                <strong>{segment.name}</strong>
-                {cost.totalFeeBdt > 0 && <span className={styles.segmentFee}>৳{cost.totalFeeBdt.toLocaleString("en-US")}</span>}
-              </span>
+            <div className={styles.segment} key={segment.id}>
+              <div style={{ display: "flex", alignItems: "flex-start", gap: "0.45rem", width: "100%", justifyContent: "space-between" }}>
+                <strong style={{ color: "#292521", lineHeight: 1.3 }}>{segment.name}</strong>
+                {cost.totalFeeBdt > 0 && (
+                  <span className={styles.segmentFee}>৳{cost.totalFeeBdt.toLocaleString("en-US")}</span>
+                )}
+              </div>
               {cost.hasBreakdown && (
-                <span style={{ fontSize: "0.7rem", opacity: 0.85 }}>{formatCostLine(segment)}</span>
+                <span style={{ fontSize: "0.71rem", color: "#865d10", lineHeight: 1.35 }}>
+                  {formatCostLine(segment)}
+                </span>
               )}
-            </span>
+              <span style={{ fontSize: "0.7rem", color: "#6f665e", fontWeight: 600 }}>
+                {formatTeamSize(segment)}
+                {Number(segment.maxParticipants || 0) > 0 ? ` · ${segment.maxParticipants} slots` : ""}
+              </span>
+            </div>
           );
         })}
       </div>
 
-      <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap", alignItems: "center" }}>
+      <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", marginTop: "auto" }}>
+        <Link href={`/competitions/${comp.id}`} className={styles.registerButton}>
+          <span>{isCompleted || deadlineMeta?.expired ? "View Event Details" : "View Details & Register"}</span>
+          <ArrowRight size={16} />
+        </Link>
+
         {comp.rulebookUrl && (
           <a
             href={comp.rulebookUrl}
             target="_blank"
             rel="noopener noreferrer"
-            style={{ fontSize: "0.8rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "0.3rem", textDecoration: "none", color: "#9c6f18" }}
+            style={{ fontSize: "0.82rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "0.35rem", textDecoration: "none", color: "#865d10" }}
           >
-            <BookOpen size={14} /> Official Rulebook
+            <BookOpen size={15} /> Official Rulebook
           </a>
-        )}
-        {!isCompleted && !deadlineMeta?.expired ? (
-          <button type="button" className={styles.registerButton} onClick={() => onRegister(comp)}>
-            Register for competition <ArrowRight size={16} />
-          </button>
-        ) : (
-          <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "#6f665e", padding: "0.65rem 0" }}>
-            {isCompleted ? "Event completed" : "Registration closed"}
-          </span>
         )}
       </div>
     </article>

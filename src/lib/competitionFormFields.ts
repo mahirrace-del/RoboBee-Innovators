@@ -1,4 +1,4 @@
-export type CompetitionFieldType = "text" | "tel" | "email" | "select" | "textarea";
+export type CompetitionFieldType = "text" | "tel" | "email" | "select" | "textarea" | "date";
 
 export interface BuiltInCompetitionField {
   key: string;
@@ -25,6 +25,19 @@ export const COMPETITION_FORM_FIELDS: BuiltInCompetitionField[] = [
     label: "Full Name",
     type: "text",
     placeholder: "Enter full name (as per Birth Certificate / ID)",
+    group: "identity",
+  },
+  {
+    key: "dateOfBirth",
+    label: "Date of Birth",
+    type: "date",
+    group: "identity",
+  },
+  {
+    key: "studentIdNo",
+    label: "Student ID / Birth Certificate No.",
+    type: "text",
+    placeholder: "e.g. School ID or Birth Reg. No.",
     group: "identity",
   },
   {

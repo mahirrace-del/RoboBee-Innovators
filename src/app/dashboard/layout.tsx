@@ -191,8 +191,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     );
   }
 
-  const isAct = (href: string) =>
-    pathname === href ? `${styles.navItem} ${styles.navItemActive}` : styles.navItem;
+  const isAct = (href: string) => {
+    const active =
+      href === "/dashboard/competitions"
+        ? pathname.startsWith("/dashboard/competitions")
+        : pathname === href;
+    return active ? `${styles.navItem} ${styles.navItemActive}` : styles.navItem;
+  };
 
   const getBreadcrumbLabel = () => {
     if (pathname === "/dashboard") return role === "admin" ? "Overview" : "My workspace";

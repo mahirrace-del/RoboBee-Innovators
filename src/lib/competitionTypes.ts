@@ -251,6 +251,18 @@ export const SEGMENT_PRESETS: SegmentPreset[] = [
     partsFeeBdt: 1200,
   },
   {
+    id: "rugby",
+    label: "Robot Rugby",
+    name: "Robot Rugby (3v3 RC)",
+    description: "3-a-side remote-controlled rugby (< 20x20x20 cm per bot, 1 driver per bot) on 350x150 cm walled field.",
+    teamFormat: "team",
+    teamMin: 3,
+    teamMax: 3,
+    maxParticipants: 3,
+    participationFeeBdt: 150,
+    partsFeeBdt: 3000,
+  },
+  {
     id: "blank",
     label: "Blank / Custom",
     name: "",
@@ -302,22 +314,37 @@ export function normalizeSegmentCost(seg: Partial<CompetitionSegment> | null | u
   };
 }
 
+export function formatTeamSize(seg: Partial<CompetitionSegment> | null | undefined): string {
+  if (!seg) return "Individual";
+  const min = Math.max(1, Number(seg.teamMin || 1));
+  const max = Math.max(min, Number(seg.teamMax || min));
+  if (seg.teamFormat === "individual" || (min === 1 && max === 1)) return "Individual";
+  if (min === max) return `Team of ${min}`;
+  return `Team ${min}–${max}`;
+}
+
 export function getRegistrationDeadlineMeta(
   deadline?: string | null,
   status?: string | null
 ): { label: string; expired: boolean; urgent: boolean } | null {
   if (!deadline) return null;
   if (status === "Completed") return { label: "Closed", expired: true, urgent: false };
-  const target = new Date(`${deadline.slice(0, 10)}T23:59:59+06:00`);
+  const dateStr = deadline.slice(0, 10);
+  const target = new Date(`${dateStr}T23:59:59+06:00`);
   if (Number.isNaN(target.getTime())) return null;
+  const shortDate = target.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "Asia/Dhaka",
+  });
   const diffMs = target.getTime() - Date.now();
   if (diffMs < 0) {
-    return { label: "Deadline passed", expired: true, urgent: false };
+    return { label: `Reg closed (${shortDate})`, expired: true, urgent: false };
   }
   const days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-  if (days <= 1) return { label: "Closes today", expired: false, urgent: true };
-  if (days <= 3) return { label: `${days} days left`, expired: false, urgent: true };
-  return { label: `${days} days left`, expired: false, urgent: false };
+  if (days <= 1) return { label: `Closes today (${shortDate})`, expired: false, urgent: true };
+  if (days <= 3) return { label: `Closes ${shortDate} · ${days}d left`, expired: false, urgent: true };
+  return { label: `Closes ${shortDate} · ${days}d left`, expired: false, urgent: false };
 }
 
 export function formatCostLine(seg: Partial<CompetitionSegment> | null | undefined): string {

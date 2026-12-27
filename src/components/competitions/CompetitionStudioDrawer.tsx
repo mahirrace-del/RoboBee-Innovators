@@ -288,6 +288,7 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
     ]);
     setCfLabel("");
     setCfOptions("");
+    setCfType("text");
     setErr("");
   };
 
@@ -452,42 +453,42 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
                 <h3 className={styles.sectionTitle}>Identity, Venue &amp; Dates</h3>
                 <div className={styles.formGrid2}>
                   <div className={styles.field}>
-                    <label className={styles.label}>Competition Title *</label>
-                    <input className={styles.input} placeholder="e.g. National Robotics Championship 2027" value={name} onChange={(e) => setName(e.target.value)} />
+                    <label htmlFor="cs-name" className={styles.label}>Competition Title *</label>
+                    <input id="cs-name" required className={styles.input} placeholder="e.g. National Robotics Championship 2027" value={name} onChange={(e) => setName(e.target.value)} />
                   </div>
                   <div className={styles.field}>
-                    <label className={styles.label}>Organizer / Host Body</label>
-                    <input className={styles.input} placeholder="e.g. RoboBee Innovators / IUBAT Robotics Club" value={organizer} onChange={(e) => setOrganizer(e.target.value)} />
-                  </div>
-                </div>
-
-                <div className={styles.formGrid3}>
-                  <div className={styles.field}>
-                    <label className={styles.label}>Event Start Date *</label>
-                    <input type="date" className={styles.input} value={date} onChange={(e) => setDate(e.target.value)} />
-                  </div>
-                  <div className={styles.field}>
-                    <label className={styles.label}>End Date (Optional)</label>
-                    <input type="date" className={styles.input} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
-                  </div>
-                  <div className={styles.field}>
-                    <label className={styles.label}>Registration Deadline</label>
-                    <input type="date" className={styles.input} value={registrationDeadline} onChange={(e) => setRegistrationDeadline(e.target.value)} />
+                    <label htmlFor="cs-organizer" className={styles.label}>Organizer / Host Body</label>
+                    <input id="cs-organizer" className={styles.input} placeholder="e.g. RoboBee Innovators / IUBAT Robotics Club" value={organizer} onChange={(e) => setOrganizer(e.target.value)} />
                   </div>
                 </div>
 
                 <div className={styles.formGrid3}>
                   <div className={styles.field}>
-                    <label className={styles.label}>Location / Venue *</label>
-                    <input className={styles.input} placeholder="e.g. KIB Auditorium, Dhaka" value={location} onChange={(e) => setLocation(e.target.value)} />
+                    <label htmlFor="cs-date" className={styles.label}>Event Start Date *</label>
+                    <input id="cs-date" required type="date" className={styles.input} value={date} onChange={(e) => setDate(e.target.value)} />
                   </div>
                   <div className={styles.field}>
-                    <label className={styles.label}>Reporting Hours</label>
-                    <input className={styles.input} placeholder="e.g. 9:00 AM – 6:00 PM" value={eventHours} onChange={(e) => setEventHours(e.target.value)} />
+                    <label htmlFor="cs-end-date" className={styles.label}>End Date (Optional)</label>
+                    <input id="cs-end-date" type="date" className={styles.input} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
                   </div>
                   <div className={styles.field}>
-                    <label className={styles.label}>Status</label>
-                    <select className={styles.select} value={status} onChange={(e) => setStatus(e.target.value as CompetitionStatus)}>
+                    <label htmlFor="cs-deadline" className={styles.label}>Registration Deadline</label>
+                    <input id="cs-deadline" type="date" className={styles.input} value={registrationDeadline} onChange={(e) => setRegistrationDeadline(e.target.value)} />
+                  </div>
+                </div>
+
+                <div className={styles.formGrid3}>
+                  <div className={styles.field}>
+                    <label htmlFor="cs-location" className={styles.label}>Location / Venue *</label>
+                    <input id="cs-location" required className={styles.input} placeholder="e.g. KIB Auditorium, Dhaka" value={location} onChange={(e) => setLocation(e.target.value)} />
+                  </div>
+                  <div className={styles.field}>
+                    <label htmlFor="cs-hours" className={styles.label}>Reporting Hours</label>
+                    <input id="cs-hours" className={styles.input} placeholder="e.g. 9:00 AM – 6:00 PM" value={eventHours} onChange={(e) => setEventHours(e.target.value)} />
+                  </div>
+                  <div className={styles.field}>
+                    <label htmlFor="cs-status" className={styles.label}>Status</label>
+                    <select id="cs-status" className={styles.select} value={status} onChange={(e) => setStatus(e.target.value as CompetitionStatus)}>
                       <option value="Upcoming">Upcoming</option>
                       <option value="Ongoing">Ongoing</option>
                       <option value="Completed">Completed</option>
@@ -497,22 +498,22 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
 
                 <div className={styles.formGrid3}>
                   <div className={styles.field}>
-                    <label className={styles.label}>Total Prize Pool (BDT)</label>
-                    <input type="number" min={0} className={styles.input} placeholder="e.g. 500000" value={prizePoolBdt} onChange={(e) => setPrizePoolBdt(e.target.value)} />
+                    <label htmlFor="cs-prize" className={styles.label}>Total Prize Pool (BDT)</label>
+                    <input id="cs-prize" type="number" min={0} className={styles.input} placeholder="e.g. 500000" value={prizePoolBdt} onChange={(e) => setPrizePoolBdt(e.target.value)} />
                   </div>
                   <div className={styles.field}>
-                    <label className={styles.label}>Eligibility / Grades</label>
-                    <input className={styles.input} placeholder="e.g. Class 6–12 & University" value={eligibility} onChange={(e) => setEligibility(e.target.value)} />
+                    <label htmlFor="cs-elig" className={styles.label}>Eligibility / Grades</label>
+                    <input id="cs-elig" className={styles.input} placeholder="e.g. Class 6–12 & University" value={eligibility} onChange={(e) => setEligibility(e.target.value)} />
                   </div>
                   <div className={styles.field}>
-                    <label className={styles.label}>Official Rulebook URL</label>
-                    <input type="url" className={styles.input} placeholder="https://drive.google.com/..." value={rulebookUrl} onChange={(e) => setRulebookUrl(e.target.value)} />
+                    <label htmlFor="cs-rulebook" className={styles.label}>Official Rulebook URL</label>
+                    <input id="cs-rulebook" type="url" className={styles.input} placeholder="https://drive.google.com/..." value={rulebookUrl} onChange={(e) => setRulebookUrl(e.target.value)} />
                   </div>
                 </div>
 
                 <div className={styles.field}>
-                  <label className={styles.label}>Overview &amp; Highlights</label>
-                  <textarea className={styles.textarea} rows={3} placeholder="Short summary of the event, mentorship plan, or key requirements (no need to cram prize pool or deadlines here — those have dedicated fields above)." value={description} onChange={(e) => setDescription(e.target.value)} />
+                  <label htmlFor="cs-desc" className={styles.label}>Overview &amp; Highlights</label>
+                  <textarea id="cs-desc" className={styles.textarea} rows={3} placeholder="Short summary of the event, mentorship plan, or key requirements (no need to cram prize pool or deadlines here — those have dedicated fields above)." value={description} onChange={(e) => setDescription(e.target.value)} />
                 </div>
               </div>
             </>
@@ -602,9 +603,12 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
                     </div>
 
                     <div className={styles.field}>
-                      <label className={styles.label}>Category Rules / Bot Specs Summary (Shown to Participants)</label>
-                      <input
-                        className={styles.input}
+                      <label htmlFor={`cs-seg-desc-${idx}`} className={styles.label}>Category Rules / Bot Specs Summary (Shown to Participants)</label>
+                      <textarea
+                        id={`cs-seg-desc-${idx}`}
+                        rows={2}
+                        className={styles.textarea}
+                        style={{ minHeight: 62 }}
                         placeholder="e.g. Working IoT/Robotics prototype, 3-minute judge demo, poster required..."
                         value={seg.description || ""}
                         onChange={(e) => updateSegment(idx, { description: e.target.value })}
@@ -687,6 +691,11 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
                       <div>
                         <strong style={{ fontSize: "0.83rem" }}>{cf.label}</strong>{" "}
                         <span style={{ fontSize: "0.73rem", color: "#6f665e" }}>({cf.type}{cf.required ? " · required" : ""})</span>
+                        {cf.type === "select" && cf.options && cf.options.length > 0 && (
+                          <div style={{ fontSize: "0.72rem", color: "#5c534b", marginTop: 2 }}>
+                            Options: {cf.options.join(", ")}
+                          </div>
+                        )}
                       </div>
                       <button type="button" className={styles.dangerBtn} onClick={() => setCustomFormFields((prev) => prev.filter((x) => x.id !== cf.id))}>
                         <Trash2 size={12} />
@@ -715,7 +724,7 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
 
               <div className={styles.sectionBox}>
                 <h3 className={styles.sectionTitle}><Wallet size={16} color="#9c6f18" /> Payment Instructions (Shown on Checkout)</h3>
-                <textarea className={styles.textarea} rows={3} value={paymentInstructions} onChange={(e) => setPaymentInstructions(e.target.value)} />
+                <textarea className={styles.textarea} rows={4} value={paymentInstructions} onChange={(e) => setPaymentInstructions(e.target.value)} />
               </div>
             </>
           )}

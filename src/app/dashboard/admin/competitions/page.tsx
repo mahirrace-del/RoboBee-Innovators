@@ -19,6 +19,7 @@ import { treasuryFetch } from "@/lib/treasuryClient";
 import { formatBdt } from "@/lib/treasuryTypes";
 import {
   formatCostLine,
+  formatTeamSize,
   getRegistrationDeadlineMeta,
   normalizeSegmentCost,
   type CompetitionLedgerSummary,
@@ -56,6 +57,7 @@ import {
   Check,
   Award,
   BookOpen,
+  Building2,
 } from "lucide-react";
 
 export default function AdminCompetitionsPage() {
@@ -66,6 +68,7 @@ export default function AdminCompetitionsPage() {
   const [memberParticipants, setMemberParticipants] = useState<any[]>([]);
   const [publicRegistrations, setPublicRegistrations] = useState<any[]>([]);
   const [ledgerSummaries, setLedgerSummaries] = useState<Record<string, CompetitionLedgerSummary>>({});
+  const [ledgersLoaded, setLedgersLoaded] = useState(false);
 
   const [activeTabs, setActiveTabs] = useState<Record<string, "public" | "members">>({});
   const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
@@ -94,6 +97,8 @@ export default function AdminCompetitionsPage() {
       setLedgerSummaries(res.summaries || {});
     } catch {
       // Non-blocking if finance summaries not initialized yet
+    } finally {
+      setLedgersLoaded(true);
     }
   }, [canAccess]);
 
@@ -328,8 +333,8 @@ export default function AdminCompetitionsPage() {
         </div>
         <div className={styles.kpiCard} style={{ borderLeft: "4px solid #9c6f18" }}>
           <span className={styles.kpiLabel}>Isolated Active Pools</span>
-          <span className={styles.kpiValue} style={{ color: "#865d10" }}>{formatBdt(isolatedCashTotal)}</span>
-          <span className={styles.kpiMeta}>{activePools.length} unsettled event pool(s)</span>
+          <span className={styles.kpiValue} style={{ color: "#865d10" }}>{ledgersLoaded ? formatBdt(isolatedCashTotal) : "—"}</span>
+          <span className={styles.kpiMeta}>{ledgersLoaded ? `${activePools.length} unsettled event pool(s)` : "Loading pools..."}</span>
         </div>
       </div>
 
@@ -359,6 +364,12 @@ export default function AdminCompetitionsPage() {
               <div className={styles.compCardTop}>
                 <div style={{ flex: 1, minWidth: 260 }}>
                   <h2 className={styles.compTitle}>{comp.name}</h2>
+                  {comp.organizer && (
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", marginTop: "0.3rem", fontSize: "0.82rem", color: "#5c534b", fontWeight: 600 }}>
+                      <Building2 size={14} color="#84243a" style={{ flexShrink: 0 }} />
+                      <span>{comp.organizer}</span>
+                    </div>
+                  )}
                   <div className={styles.badgeRow}>
                     <span className={`${styles.badge} ${comp.mode === "hosted" ? styles.badgeBlue : styles.badgeMaroon}`}>
                       {comp.mode === "hosted" ? "Hosted Tournament" : "Delegation Squad"}
@@ -385,6 +396,23 @@ export default function AdminCompetitionsPage() {
                   >
                     <Wallet size={14} /> Event Pool &amp; Expenses
                   </button>
+                  {comp.visibility !== "members_only" && (
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(`${window.location.origin}/competitions/${comp.id}`);
+                          setCopiedId(`share_${comp.id}`);
+                          setTimeout(() => setCopiedId((c) => (c === `share_${comp.id}` ? null : c)), 2000);
+                        } catch {
+                          setError("Could not copy share link.");
+                        }
+                      }}
+                    >
+                      {copiedId === `share_${comp.id}` ? <><Check size={13} /> Copied Link</> : <><Copy size={13} /> Share Link</>}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={styles.secondaryBtn}
@@ -491,7 +519,7 @@ export default function AdminCompetitionsPage() {
                       <span className={styles.segmentCostLine}>{formatCostLine(seg)}</span>
                       {seg.description && <div className={styles.segmentDesc}>{seg.description}</div>}
                       <div style={{ fontSize: "0.73rem", color: "#6f665e", marginTop: "auto" }}>
-                        {filled}/{seg.maxParticipants} slots · {seg.teamFormat === "individual" ? "Individual" : `Team ${seg.teamMin || 1}–${seg.teamMax || 3}`}
+                        {filled}/{seg.maxParticipants} slots · {formatTeamSize(seg)}
                         {Number(seg.categoryPrizeBdt || 0) > 0 ? ` · Prize ${formatBdt(seg.categoryPrizeBdt)}` : ""}
                       </div>
                     </div>

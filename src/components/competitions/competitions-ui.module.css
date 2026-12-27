@@ -59,8 +59,21 @@
   font-size: 0.85rem;
   font-weight: 700;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  text-decoration: none;
   transition: background 0.14s ease, transform 0.12s ease;
+}
+
+.primaryBtn svg,
+.goldBtn svg,
+.secondaryBtn svg,
+.dangerBtn svg,
+.successBtn svg {
+  flex-shrink: 0;
 }
 
 .primaryBtn:hover:not(:disabled) {
@@ -86,7 +99,12 @@
   font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  text-decoration: none;
   transition: background 0.14s ease;
 }
 
@@ -112,7 +130,12 @@
   font-size: 0.82rem;
   font-weight: 700;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  text-decoration: none;
   transition: all 0.14s ease;
 }
 
@@ -139,7 +162,11 @@
   font-size: 0.8rem;
   font-weight: 700;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
+  max-width: 100%;
+  overflow-wrap: break-word;
 }
 
 .dangerBtn:hover:not(:disabled) {
@@ -159,7 +186,11 @@
   font-size: 0.8rem;
   font-weight: 700;
   cursor: pointer;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
+  max-width: 100%;
+  overflow-wrap: break-word;
 }
 
 .successBtn:hover:not(:disabled) {
@@ -316,14 +347,17 @@
 }
 
 .segmentCostLine {
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   font-weight: 700;
   color: #865d10;
   background: #fef7e6;
   border: 1px solid #ebd29b;
   border-radius: 6px;
-  padding: 0.22rem 0.5rem;
+  padding: 0.24rem 0.52rem;
   width: fit-content;
+  max-width: 100%;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .segmentDesc {
@@ -605,12 +639,14 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.9rem;
+  align-items: end;
 }
 
 .formGrid3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.8rem;
+  align-items: end;
 }
 
 .field {
@@ -763,7 +799,220 @@
   background: #fbf1f3;
 }
 
+/* Clean Summary Grid & Dedicated Detail Page Styles */
+.summaryGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 1.15rem;
+}
+
+.summaryCard {
+  background: #ffffff;
+  border: 1px solid #e5ded5;
+  border-top: 3px solid #84243a;
+  border-radius: 16px;
+  padding: 1.35rem;
+  box-shadow: 0 6px 20px rgba(61, 45, 31, 0.045);
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.summaryCard:hover {
+  transform: translateY(-2px);
+  border-color: #d6c2b0;
+  box-shadow: 0 12px 28px rgba(61, 45, 31, 0.08);
+}
+
+.summaryDesc {
+  margin: 0;
+  font-size: 0.84rem;
+  color: #5c534b;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.chipList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.chip {
+  padding: 0.28rem 0.62rem;
+  border-radius: 8px;
+  background: #faf8f4;
+  border: 1px solid #e5ded5;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #3d312c;
+  line-height: 1.3;
+}
+
+.detailBackLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.42rem 0.82rem;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #e2d9cb;
+  color: #84243a;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-decoration: none;
+  width: fit-content;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.detailBackLink:hover {
+  background: #fbf1f3;
+  border-color: #e6c6cd;
+}
+
+.detailHero {
+  background: linear-gradient(180deg, #fffdf9 0%, #ffffff 100%);
+  border: 1px solid #e5ded5;
+  border-top: 4px solid #84243a;
+  border-radius: 18px;
+  padding: 1.6rem;
+  box-shadow: 0 8px 26px rgba(61, 45, 31, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.detailLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(320px, 0.95fr);
+  gap: 1.35rem;
+  align-items: start;
+}
+
+.stickyCol {
+  position: sticky;
+  top: 88px;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.categorySelectCard {
+  width: 100%;
+  text-align: left;
+  background: #ffffff;
+  border: 1.5px solid #e5ded5;
+  border-radius: 14px;
+  padding: 1.05rem 1.15rem;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.categorySelectCard:hover {
+  border-color: #c9a772;
+  background: #fffcf7;
+}
+
+.categorySelectCardActive {
+  border-color: #84243a;
+  background: #fdf7f8;
+  box-shadow: 0 0 0 3px rgba(132, 36, 58, 0.1);
+}
+
+.slotBarTrack {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: #ece5da;
+  overflow: hidden;
+}
+
+.slotBarFill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #84243a 0%, #c89222 100%);
+  transition: width 0.25s ease;
+}
+
+.paymentInfoBox {
+  background: #fef7e6;
+  border: 1px solid #e2c278;
+  border-radius: 11px;
+  padding: 0.9rem 1rem;
+  color: #4a3510;
+  font-size: 0.83rem;
+  line-height: 1.55;
+  white-space: pre-line;
+}
+
+.uploadDropzone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.72rem 0.95rem;
+  border: 1.5px dashed #c8bca9;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #4a403a;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.uploadDropzone:hover {
+  border-color: #84243a;
+  background: #fdf7f8;
+}
+
+.twoColWorkbench {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 1.25rem;
+}
+
+@media (max-width: 980px) {
+  .detailLayout {
+    grid-template-columns: 1fr;
+  }
+  .stickyCol {
+    position: static;
+  }
+}
+
 @media (max-width: 720px) {
+  .page {
+    gap: 1.1rem;
+    padding-bottom: 1.5rem;
+  }
+  .title {
+    font-size: 1.45rem;
+  }
+  .compTitle {
+    font-size: 1.18rem;
+  }
+  .compCard,
+  .summaryCard,
+  .detailHero {
+    padding: 1.1rem;
+    border-radius: 14px;
+  }
+  .segmentGrid {
+    grid-template-columns: 1fr;
+  }
+  .poolStrip {
+    flex-direction: column;
+    align-items: stretch;
+  }
   .formGrid2, .formGrid3, .radioCardGrid, .stepBar {
     grid-template-columns: 1fr;
   }
