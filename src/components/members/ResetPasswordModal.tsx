@@ -63,7 +63,7 @@ export function ResetPasswordModal({
       }
 
       const portalUrl =
-        typeof window !== "undefined" ? `${window.location.origin}/portal` : "https://robobee-seven.vercel.app/portal";
+        typeof window !== "undefined" ? `${window.location.origin}/portal` : "https://robobeeinnovators.com/portal";
       const msg =
         data.instructionMessage ||
         (mode === "temp_password"

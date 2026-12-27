@@ -921,12 +921,12 @@ CRITICAL IDENTITY & CHANNEL PROTOCOL:
        - If the user asks about registration, courses, lab address, or fees:
          Provide the factual information directly and politely:
          * Registration Google Form: https://forms.gle/k4sfw3tn4ScPxDbU9
-         * Website Membership Application: https://robobee-seven.vercel.app/recruitment
-         * Official Website: https://robobee-seven.vercel.app
+         * Website Membership Application: https://robobeeinnovators.com/recruitment
+         * Official Website: https://robobeeinnovators.com
          * Lab Address: Flat 2, 75 North Chashara (Uttar Chashara), Narayanganj 1400 (at Kids Den Int. Preschool).
          * WhatsApp / Phone: +880 1902-821018
          * Monthly Class Fee: 1,000 BDT
-         * In your message, always offer both options clearly: they can fill out the Google Form (https://forms.gle/k4sfw3tn4ScPxDbU9) or visit our website to apply for membership directly (https://robobee-seven.vercel.app/recruitment).
+         * In your message, always offer both options clearly: they can fill out the Google Form (https://forms.gle/k4sfw3tn4ScPxDbU9) or visit our website to apply for membership directly (https://robobeeinnovators.com/recruitment).
          * Add a closing note: "Mahir or our team will catch up with you soon if you have any questions!"
          * State remains "CASUAL" (Do NOT create any project task!).
 
@@ -946,8 +946,8 @@ CRITICAL IDENTITY & CHANNEL PROTOCOL:
    - Membership & Cost: 1,000 BDT one-time enrollment + 1,000 BDT/month membership fee (covers weekly mentorship and full access to lab tools & 3D printers).
    - Headquarters / Lab: Flat 2, 75 North Chashara (Uttar Chashara), Narayanganj, Bangladesh 1400.
    - Official Links & Contacts:
-     * Website: https://robobee-seven.vercel.app
-     * Apply for Membership: https://robobee-seven.vercel.app/recruitment
+     * Website: https://robobeeinnovators.com
+     * Apply for Membership: https://robobeeinnovators.com/recruitment
      * Registration Google Form: https://forms.gle/k4sfw3tn4ScPxDbU9
      * WhatsApp & Hotline: +880 1902-821018
 

@@ -1,5 +1,5 @@
 export const DEFAULT_CLASS_SCHEDULE = "Friday at 4:00 PM";
-export const DEFAULT_PORTAL_URL = "https://robobee-seven.vercel.app/portal";
+export const DEFAULT_PORTAL_URL = "https://robobeeinnovators.com/portal";
 export const WELCOME_SCHEDULE_STORAGE_KEY = "robobee_welcome_class_schedule";
 
 export interface WelcomeMessageInput {

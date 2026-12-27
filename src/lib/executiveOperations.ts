@@ -47,7 +47,7 @@ export async function executeAddAchievement(input: NewAchievementInput): Promise
       action: "add_achievement",
       message: `🏆 Achievement "${doc.title}" (${doc.year}) has been published to the homepage showcase!`,
       details: doc,
-      liveLink: "https://robobee-seven.vercel.app#achievements",
+      liveLink: "https://robobeeinnovators.com#achievements",
     };
   } catch (error: any) {
     return {
@@ -70,7 +70,7 @@ export async function executeLaunchCompetition(input: LaunchCompetitionInput): P
       action: "launch_competition",
       message: `🚀 Competition "${doc.name}" has been officially launched!\n- Date: ${doc.date}\n- Location: ${doc.location}\n- Visibility: ${visText}\n- Prize Purse: ${doc.purseBdt || 0} BDT\n- Segments: ${doc.segments.map((s: any) => s.name).join(", ")}`,
       details: doc,
-      liveLink: "https://robobee-seven.vercel.app/dashboard/competitions",
+      liveLink: "https://robobeeinnovators.com/dashboard/competitions",
     };
   } catch (error: any) {
     return {
@@ -92,7 +92,7 @@ export async function executeAddTeamLeader(input: NewLeaderInput): Promise<Opera
       action: "add_team_leader",
       message: `👤 Leader/Mentor profile for "${doc.name}" (${doc.role}) has been added to the Core Team page!`,
       details: doc,
-      liveLink: "https://robobee-seven.vercel.app#team",
+      liveLink: "https://robobeeinnovators.com#team",
     };
   } catch (error: any) {
     return {
@@ -114,7 +114,7 @@ export async function executeAddFeaturedProject(input: NewProjectInput): Promise
       action: "add_featured_project",
       message: `🤖 Signature build "${doc.title}" has been added to the public Projects Showcase!`,
       details: doc,
-      liveLink: "https://robobee-seven.vercel.app#projects",
+      liveLink: "https://robobeeinnovators.com#projects",
     };
   } catch (error: any) {
     return {
@@ -136,7 +136,7 @@ export async function executeAssignTask(input: AssignTaskInput): Promise<Operati
       action: "assign_task",
       message: `📋 Task "${task.title}" has been assigned!\n- Assignee: ${task.student_name || "General Team"}\n- Stage: ${(task.stage || "in_progress").toUpperCase()}\n- Priority: ${task.priority}\n${task.due_date ? `- Deadline: ${task.due_date}\n` : ""}${task.budget_bdt ? `- Budget: ${task.budget_bdt} BDT` : ""}`,
       details: task,
-      liveLink: "https://robobee-seven.vercel.app/dashboard/tasks",
+      liveLink: "https://robobeeinnovators.com/dashboard/tasks",
     };
   } catch (error: any) {
     return {
@@ -161,7 +161,7 @@ export async function executeUpdateTaskStage(
       action: "update_task_stage",
       message: `✅ Task "${updated.title}" stage changed to ${stage.toUpperCase()}!`,
       details: updated,
-      liveLink: "https://robobee-seven.vercel.app/dashboard/tasks",
+      liveLink: "https://robobeeinnovators.com/dashboard/tasks",
     };
   } catch (error: any) {
     return {
@@ -187,7 +187,7 @@ export async function executeApprovePartRequest(
       action: "approve_part_request",
       message: `🛠️ Part request #${requestId} has been marked as ${decision.toUpperCase()}!`,
       details: updated,
-      liveLink: "https://robobee-seven.vercel.app/dashboard/admin/requests",
+      liveLink: "https://robobeeinnovators.com/dashboard/admin/requests",
     };
   } catch (error: any) {
     return {
@@ -210,7 +210,7 @@ export async function executeRecordTreasury(input: TreasuryEntryInput): Promise<
       action: "record_treasury",
       message: `💰 Treasury ${doc.type.toUpperCase()} recorded:\n- Title: "${doc.title}"\n- Amount: ${sign}${doc.amount} BDT\n- Category: ${doc.category}`,
       details: doc,
-      liveLink: "https://robobee-seven.vercel.app/dashboard/admin/finance",
+      liveLink: "https://robobeeinnovators.com/dashboard/admin/finance",
     };
   } catch (error: any) {
     return {
@@ -236,7 +236,7 @@ export async function executeUpdateMemberRole(params: {
       action: "update_member_role",
       message: `👥 Member "${updated.email || params.emailOrUserId}" permissions updated:\n- Role: ${updated.role.toUpperCase()}${updated.roleTitle ? `\n- Designation: ${updated.roleTitle}` : ""}`,
       details: updated,
-      liveLink: "https://robobee-seven.vercel.app/dashboard/admin/members",
+      liveLink: "https://robobeeinnovators.com/dashboard/admin/members",
     };
   } catch (error: any) {
     return {
@@ -315,7 +315,7 @@ Output ONLY valid JSON matching this schema:
         action: "ingest_achievement",
         message: `🏆 Ingested and published Achievement from RoboBee post:\n- Title: "${ach.title}"\n- Category: ${ach.category}\n- Year: ${ach.year}\n- Summary: ${ach.description}`,
         details: ach,
-        liveLink: "https://robobee-seven.vercel.app#achievements",
+        liveLink: "https://robobeeinnovators.com#achievements",
       };
     } else if (parsed.type === "COMPETITION") {
       const comp = await opLaunchCompetition({
@@ -336,7 +336,7 @@ Output ONLY valid JSON matching this schema:
         action: "ingest_competition",
         message: `🚀 Ingested and launched Competition from RoboBee post:\n- Name: "${comp.name}"\n- Date: ${comp.date}\n- Segments: ${comp.segments.map((s: any) => s.name).join(", ")}`,
         details: comp,
-        liveLink: "https://robobee-seven.vercel.app/dashboard/competitions",
+        liveLink: "https://robobeeinnovators.com/dashboard/competitions",
       };
     } else {
       const proj = await opAddFeaturedProject({
@@ -349,7 +349,7 @@ Output ONLY valid JSON matching this schema:
         action: "ingest_project",
         message: `🤖 Ingested and published Featured Project from RoboBee post:\n- Title: "${proj.title}"\n- Description: ${proj.description}`,
         details: proj,
-        liveLink: "https://robobee-seven.vercel.app#projects",
+        liveLink: "https://robobeeinnovators.com#projects",
       };
     }
   } catch (error: any) {
@@ -389,7 +389,7 @@ export async function executeGetPlatformStatus(): Promise<OperationResult> {
       action: "platform_status",
       message: msg,
       details: summary,
-      liveLink: "https://robobee-seven.vercel.app/dashboard",
+      liveLink: "https://robobeeinnovators.com/dashboard",
     };
   } catch (error: any) {
     return {
@@ -429,7 +429,7 @@ export async function executeCreateProjectBOM(input: CreateProjectBOMInput): Pro
       action: "create_project_bom",
       message: msg,
       details: result,
-      liveLink: `https://robobee-seven.vercel.app/dashboard/bom?projectId=${result.projectId}`,
+      liveLink: `https://robobeeinnovators.com/dashboard/bom?projectId=${result.projectId}`,
     };
   } catch (error: any) {
     return {
@@ -571,7 +571,7 @@ Output ONLY valid JSON matching this schema:
       action: "suggest_and_build_bom",
       message: msg,
       details: { ...bomResult, rationale: parsed.rationale },
-      liveLink: `https://robobee-seven.vercel.app/dashboard/bom?projectId=${bomResult.projectId}`,
+      liveLink: `https://robobeeinnovators.com/dashboard/bom?projectId=${bomResult.projectId}`,
     };
   } catch (error: any) {
     return {
@@ -745,7 +745,7 @@ Output ONLY valid JSON matching this schema:
       action: "create_bom_from_conversation",
       message: msg,
       details: bomResult,
-      liveLink: `https://robobee-seven.vercel.app/dashboard/bom?projectId=${bomResult.projectId}`,
+      liveLink: `https://robobeeinnovators.com/dashboard/bom?projectId=${bomResult.projectId}`,
     };
   } catch (error: any) {
     return {
@@ -776,7 +776,7 @@ export async function executeAddComponentsToBOM(params: {
       action: "add_components_to_bom",
       message: `🔧 Added ${updated.addedItemsCount} new components to "${updated.projectName}"!\n- New BOM Total: ৳${updated.newTotalCost.toLocaleString()} BDT (${updated.totalItemsCount} parts)\n${updated.requisitionId ? `- Admin Requisition: #${updated.requisitionId} submitted` : ""}`,
       details: updated,
-      liveLink: `https://robobee-seven.vercel.app/dashboard/bom?projectId=${params.projectId}`,
+      liveLink: `https://robobeeinnovators.com/dashboard/bom?projectId=${params.projectId}`,
     };
   } catch (error: any) {
     return {

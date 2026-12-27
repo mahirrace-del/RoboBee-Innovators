@@ -99,7 +99,7 @@ export default function PrivacyPolicyPage() {
               1. Overview & Scope
             </h2>
             <p>
-              Welcome to <strong>RoboBee Innovators</strong> (&ldquo;we,&rdquo; &ldquo;our,&rdquo; or &ldquo;us&rdquo;). We are dedicated to youth robotics, STEM mentorship, and school science fair engineering in Bangladesh. This Privacy Policy outlines how we collect, use, and safeguard personal information obtained through our official website (<code>robobee-seven.vercel.app</code>) and our automated WhatsApp communication services powered by Meta and Google Gemini.
+              Welcome to <strong>RoboBee Innovators</strong> (&ldquo;we,&rdquo; &ldquo;our,&rdquo; or &ldquo;us&rdquo;). We are dedicated to youth robotics, STEM mentorship, and school science fair engineering in Bangladesh. This Privacy Policy outlines how we collect, use, and safeguard personal information obtained through our official website (<code>robobeeinnovators.com</code>) and our automated WhatsApp communication services powered by Meta and Google Gemini.
             </p>
           </section>
 

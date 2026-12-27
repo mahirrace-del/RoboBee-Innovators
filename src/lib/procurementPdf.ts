@@ -119,7 +119,7 @@ export async function generateProcurementPDF(options: ProcurementDocOptions): Pr
   doc.setFontSize(7.5);
   doc.setTextColor(70, 60, 55);
   doc.text("Maker Lab: Flat 2, 75 North Chashara, Narayanganj 1400, Bangladesh", headerLeftX, startY + 14);
-  doc.text("Hotline / WhatsApp: +880 1902-821018  |  Web: robobee-seven.vercel.app", headerLeftX, startY + 18);
+  doc.text("Hotline / WhatsApp: +880 1902-821018  |  Web: robobeeinnovators.com", headerLeftX, startY + 18);
 
   // Document Badge (Right aligned)
   const badgeWidth = 62;
