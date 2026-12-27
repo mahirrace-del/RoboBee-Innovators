@@ -1,42 +1,55 @@
 .container {
-  max-width: 1400px;
+  max-width: 1280px;
+  width: 100%;
+  min-width: 0;
   margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
 }
 
 .header {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  margin-bottom: 2rem;
   flex-wrap: wrap;
   gap: 1rem;
 }
 
 .title {
-  font-size: 2rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  margin-bottom: 0.3rem;
+  font-size: 1.75rem;
+  font-weight: 800;
+  color: #27211d;
+  margin: 0 0 0.2rem 0;
+  letter-spacing: -0.02em;
 }
 
 .subtitle {
-  color: var(--text-secondary);
-  font-size: 0.95rem;
+  color: #6f665e;
+  font-size: 0.9rem;
+  margin: 0;
 }
 
 .backBtn {
   text-decoration: none;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: var(--text-primary);
-  padding: 0.6rem 1.2rem;
-  border-radius: var(--radius-sm);
-  font-weight: 600;
-  font-size: 0.9rem;
-  transition: all 0.2s ease;
+  background: #ffffff;
+  border: 1px solid #dfd7cc;
+  color: #27211d;
+  padding: 0.5rem 0.9rem;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 0.82rem;
+  transition: all 0.15s ease;
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.4rem;
+  min-height: 38px;
+  cursor: pointer;
+}
+
+.backBtn:hover {
+  background: #faf8f4;
+  border-color: #c9beb0;
 }
 
 .addComponentButton {
@@ -46,157 +59,187 @@
   border-radius: 8px;
   color: #fff;
   display: inline-flex;
-  font-size: .82rem;
+  font-size: 0.82rem;
   font-weight: 750;
-  gap: .4rem;
+  gap: 0.4rem;
   min-height: 38px;
-  padding: .5rem .75rem;
+  padding: 0.5rem 0.9rem;
+  cursor: pointer;
 }
 
-.addComponentButton:hover { background: #6f1f34; }
-.mobileAddForm { display: none; }
-
-.backBtn:hover {
-  background: rgba(255, 255, 255, 0.15);
-  transform: translateY(-1px);
+.addComponentButton:hover {
+  background: #6f1f34;
 }
 
 .layoutGrid {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 2rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  min-width: 0;
 }
 
 .layoutGridWithAdmin {
   display: grid;
-  grid-template-columns: 3fr 1fr;
-  gap: 2rem;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  min-width: 0;
 }
 
-/* Category Filter Bar */
 .filterCard {
-  padding: 1.25rem;
-  margin-bottom: 1.5rem;
+  background: #ffffff;
+  border: 1px solid #dfd7cc;
+  border-radius: 12px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  min-width: 0;
 }
 
 .searchInput {
   width: 100%;
-  margin-bottom: 1rem;
-  padding: 0.8rem 1rem;
-  font-size: 1rem;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-sizing: border-box;
+  margin-bottom: 0.85rem;
+  padding: 0.65rem 0.9rem;
+  font-size: 0.9rem;
+  background: #faf8f4;
+  border: 1px solid #dfd7cc;
   border-radius: 8px;
-  color: var(--text-primary);
+  color: #27211d;
 }
 
 .searchInput:focus {
   outline: none;
-  border-color: var(--accent-primary);
-  background: rgba(255, 255, 255, 0.08);
+  border-color: #84243a;
+  background: #ffffff;
 }
 
 .categoryScroll {
   display: flex;
-  gap: 0.5rem;
-  overflow-x: auto;
-  white-space: nowrap;
-  padding-bottom: 0.4rem;
-  scrollbar-width: thin;
-  -webkit-overflow-scrolling: touch;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  min-width: 0;
 }
 
 .categoryPill {
-  padding: 0.45rem 1.1rem;
-  border-radius: 20px;
-  border: none;
+  padding: 0.36rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid #dfd7cc;
   cursor: pointer;
-  font-weight: 600;
-  font-size: 0.85rem;
-  transition: all 0.2s ease;
-  flex-shrink: 0;
-  touch-action: manipulation;
+  font-weight: 700;
+  font-size: 0.78rem;
+  transition: all 0.15s ease;
+  background: #faf8f4;
+  color: #5c534b;
+}
+
+.categoryPill:hover {
+  background: #f0ebe2;
+  color: #27211d;
 }
 
 .categoryPillActive {
-  background-color: var(--accent-primary) !important;
-  color: #000 !important;
-  box-shadow: 0 2px 10px rgba(244, 179, 4, 0.35);
+  background: #84243a !important;
+  border-color: #84243a !important;
+  color: #ffffff !important;
 }
 
 .categoryPillInactive {
-  background-color: rgba(255, 255, 255, 0.06);
-  color: var(--text-secondary);
+  background: #faf8f4;
+  color: #5c534b;
 }
 
-.categoryPillInactive:hover {
-  background-color: rgba(255, 255, 255, 0.12);
-  color: var(--text-primary);
+.tableWrap {
+  width: 100%;
+  min-width: 0;
+  background: #ffffff;
+  border: 1px solid #dfd7cc;
+  border-radius: 12px;
+  overflow-x: auto;
 }
 
-/* Inventory Grid */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.84rem;
+}
+
+.table th {
+  background: #f4f1eb;
+  border-bottom: 1px solid #dfd7cc;
+  color: #6f665e;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.7rem 0.75rem;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 0.72rem 0.75rem;
+  border-bottom: 1px solid #efe9df;
+  vertical-align: middle;
+  color: #27211d;
+}
+
+.table tr:last-child td {
+  border-bottom: none;
+}
+
 .inventoryGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 1.5rem;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 1rem;
 }
 
 .partCard {
-  padding: 1.5rem;
-  border-radius: var(--radius-md);
+  background: #ffffff;
+  border: 1px solid #dfd7cc;
+  border-left: 4px solid #9c6f18;
+  border-radius: 12px;
+  padding: 1.15rem;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  border-left: 3px solid var(--accent-primary);
-  transition: transform 0.2s ease, border-color 0.2s ease;
-}
-
-.partCard:hover {
-  transform: translateY(-2px);
-  border-color: rgba(244, 179, 4, 0.6);
+  gap: 0.75rem;
 }
 
 .partCategory {
-  font-size: 0.75rem;
-  color: var(--accent-primary);
+  font-size: 0.7rem;
+  color: #9c6f18;
   text-transform: uppercase;
-  margin-bottom: 0.3rem;
-  font-weight: 700;
-  letter-spacing: 0.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
 }
 
 .partName {
-  font-size: 1.2rem;
-  font-weight: 700;
-  color: var(--text-primary);
-  margin-bottom: 0.75rem;
+  font-size: 1rem;
+  font-weight: 800;
+  color: #27211d;
+  margin: 0.15rem 0 0.25rem 0;
   line-height: 1.3;
 }
 
 .partQuantity {
-  font-size: 1.6rem;
+  font-size: 1.35rem;
   font-weight: 800;
-  color: var(--text-primary);
+  color: #27211d;
 }
 
 .quantitySub {
-  font-size: 0.85rem;
-  font-weight: 400;
-  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: #6f665e;
 }
 
 .partPrice {
-  font-size: 0.9rem;
-  color: var(--text-secondary);
-  margin-top: 0.4rem;
+  font-size: 0.82rem;
+  color: #6f665e;
 }
 
-/* Stepper Controls */
 .controlArea {
-  margin-top: 1.25rem;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  padding-top: 1rem;
+  border-top: 1px solid #efe9df;
+  padding-top: 0.75rem;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -205,182 +248,177 @@
 .stepperGroup {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.35rem;
 }
 
 .stepperBtn {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  color: #fff;
-  width: 38px;
-  height: 38px;
-  border-radius: 8px;
+  background: #faf8f4;
+  border: 1px solid #dfd7cc;
+  color: #27211d;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
   cursor: pointer;
-  font-size: 1.2rem;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-weight: bold;
-  transition: all 0.15s ease;
-  touch-action: manipulation;
+  font-weight: 800;
+  transition: all 0.12s ease;
 }
 
-.stepperBtn:active {
-  transform: scale(0.9);
-  background: var(--accent-primary);
-  color: #000;
+.stepperBtn:hover {
+  background: #84243a;
+  border-color: #84243a;
+  color: #ffffff;
 }
 
 .deleteBtn {
-  background: rgba(255, 85, 85, 0.15);
-  border: 1px solid rgba(255, 85, 85, 0.3);
-  color: #ff5555;
-  padding: 0.5rem 0.9rem;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  padding: 0.3rem 0.55rem;
   border-radius: 6px;
   cursor: pointer;
-  font-size: 0.8rem;
+  font-size: 0.74rem;
   font-weight: 700;
-  transition: all 0.2s ease;
 }
 
 .deleteBtn:hover {
-  background: #ff5555;
-  color: #fff;
+  background: #b91c1c;
+  color: #ffffff;
 }
 
-/* Mobile Toggle for Adding Part */
-.mobileAddToggle {
-  display: none;
-  width: 100%;
-  padding: 0.9rem;
-  background: linear-gradient(135deg, var(--accent-primary) 0%, #e0a300 100%);
-  color: #000;
-  font-weight: 700;
-  font-size: 1rem;
-  border: none;
-  border-radius: 8px;
-  margin-bottom: 1.5rem;
-  cursor: pointer;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  box-shadow: 0 4px 15px rgba(244, 179, 4, 0.3);
-  touch-action: manipulation;
-}
-
-.mobileAddToggle:active {
-  transform: scale(0.98);
-}
-
-/* Add Part Form Styling */
 .formCard {
-  padding: 1.5rem;
-  position: sticky;
-  top: 90px;
+  background: #ffffff;
+  border: 1px solid #dfd7cc;
+  border-radius: 12px;
+  padding: 1.25rem;
 }
 
 .formTitle {
-  font-size: 1.3rem;
-  color: var(--text-primary);
-  margin-bottom: 1rem;
-  font-weight: 700;
+  font-size: 1.05rem;
+  color: #27211d;
+  margin: 0 0 0.85rem 0;
+  font-weight: 800;
 }
 
 .formGroup {
-  margin-bottom: 1rem;
+  margin-bottom: 0.85rem;
 }
 
 .formLabel {
   display: block;
-  font-size: 0.85rem;
-  color: var(--text-secondary);
-  margin-bottom: 0.4rem;
-  font-weight: 600;
+  font-size: 0.76rem;
+  color: #5c534b;
+  margin-bottom: 0.3rem;
+  font-weight: 700;
 }
 
 .formInput {
   width: 100%;
-  padding: 0.7rem 0.9rem;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 6px;
-  color: var(--text-primary);
-  font-size: 0.95rem;
+  box-sizing: border-box;
+  padding: 0.55rem 0.75rem;
+  background: #faf8f4;
+  border: 1px solid #dfd7cc;
+  border-radius: 8px;
+  color: #27211d;
+  font-size: 0.86rem;
 }
 
 .formInput:focus {
   outline: none;
-  border-color: var(--accent-primary);
+  border-color: #84243a;
+  background: #ffffff;
 }
 
 .submitBtn {
-  width: 100%;
-  padding: 0.8rem;
-  background: var(--accent-primary);
-  color: #000;
+  padding: 0.62rem 1rem;
+  background: #84243a;
+  color: #ffffff;
   font-weight: 700;
-  font-size: 0.95rem;
+  font-size: 0.84rem;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
-  transition: all 0.2s ease;
-  margin-top: 0.5rem;
 }
 
 .submitBtn:hover {
-  filter: brightness(1.1);
-  transform: translateY(-1px);
+  background: #6f1f34;
+}
+
+.toast {
+  padding: 0.65rem 1rem;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+}
+
+.toastError {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
 }
 
 .emptyState {
-  padding: 3rem 1.5rem;
+  background: #ffffff;
+  border: 1px solid #dfd7cc;
+  border-radius: 12px;
+  padding: 2.5rem 1.25rem;
   text-align: center;
-  color: var(--text-secondary);
-  font-size: 1rem;
+  color: #6f665e;
+  font-size: 0.9rem;
 }
 
-/* Mobile Media Queries */
+.badgeLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 999px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 0.74rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.badgeLink:hover {
+  background: #dbeafe;
+}
+
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(24, 19, 16, 0.52);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1100;
+  padding: 1rem;
+}
+
+.modalBox {
+  background: #ffffff;
+  border: 1px solid #dfd7cc;
+  border-radius: 14px;
+  padding: 1.4rem;
+  max-width: 520px;
+  width: 100%;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.18);
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
 @media (max-width: 900px) {
-  .layoutGridWithAdmin {
-    grid-template-columns: 1fr;
+  .title {
+    font-size: 1.45rem;
   }
-
-  .mobileAddToggle {
-    display: flex;
-  }
-
-  .mobileAddForm { display: block; }
-
-  .adminFormContainer {
-    display: none;
-  }
-
-  .adminFormContainerVisible {
-    display: block;
-    margin-bottom: 2rem;
-  }
-
-  .formCard {
-    position: static;
-  }
-
   .inventoryGrid {
     grid-template-columns: 1fr;
-    gap: 1rem;
-  }
-
-  .stepperBtn {
-    width: 44px; /* Minimum mobile touch target */
-    height: 44px;
-    font-size: 1.4rem;
-  }
-
-  .deleteBtn {
-    padding: 0.6rem 1rem;
-    font-size: 0.85rem;
-  }
-
-  .title {
-    font-size: 1.6rem;
   }
 }

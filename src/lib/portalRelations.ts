@@ -281,6 +281,50 @@ export function normalizeTask(idOrRaw: any, maybeData?: any): RelationalTask {
 }
 
 /**
+ * Maps legacy / mixed-case / singular category strings to canonical STANDARD_INVENTORY_CATEGORIES.
+ */
+export function normalizeInventoryCategory(rawCat?: string | null): InventoryCategory {
+  if (!rawCat || !rawCat.trim()) return "General";
+  const lower = rawCat.trim().toLowerCase();
+  const exact = STANDARD_INVENTORY_CATEGORIES.find((c) => c.toLowerCase() === lower);
+  if (exact) return exact;
+  if (lower.includes("microcontroller") || lower === "mcu" || lower === "arduino" || lower === "esp32") {
+    return "Microcontrollers";
+  }
+  if (lower.includes("sensor")) return "Sensors";
+  if (lower.includes("motor controller") || lower === "esc" || lower.includes("battery") || lower.includes("lipo") || lower.includes("power")) {
+    return "Power & Batteries";
+  }
+  if (lower.includes("motor") || lower.includes("servo") || lower.includes("actuator")) {
+    return "Motors & Actuators";
+  }
+  if (lower.includes("display") || lower.includes("oled") || lower.includes("lcd") || lower.includes("audio") || lower.includes("buzzer")) {
+    return "Displays & Audio";
+  }
+  if (lower.includes("wireless") || lower.includes("iot") || lower.includes("wifi") || lower.includes("bluetooth")) {
+    return "Wireless & IoT";
+  }
+  if (lower.includes("mechanical") || lower.includes("chassis") || lower.includes("wheel") || lower.includes("screw") || lower.includes("frame")) {
+    return "Mechanical Hardware";
+  }
+  if (lower.includes("breadboard") || lower.includes("jumper") || lower.includes("resistor") || lower.includes("capacitor") || lower.includes("passive") || lower.includes("prototyp")) {
+    return "Prototyping & Passives";
+  }
+  if (lower.includes("tool") || lower.includes("solder") || lower.includes("multimeter")) {
+    return "Tools & Equipment";
+  }
+  return rawCat.trim().charAt(0).toUpperCase() + rawCat.trim().slice(1);
+}
+
+/**
+ * Returns true only when an explicit alert threshold (> 0) is configured and shelf stock is at or below it.
+ */
+export function isLowStockItem(item: { quantity: number; minThreshold?: number }): boolean {
+  const min = Number(item.minThreshold || 0);
+  return min > 0 && Number(item.quantity || 0) <= min;
+}
+
+/**
  * Normalizes a Firestore inventory document with stock threshold metadata.
  * Supports both normalizeInventoryItem(rawObj) and normalizeInventoryItem(id, dataObj).
  */
@@ -289,10 +333,10 @@ export function normalizeInventoryItem(idOrRaw: any, maybeData?: any): Relationa
   return {
     id: raw.id || "",
     name: raw.name || "Unnamed Component",
-    category: raw.category || "General",
+    category: normalizeInventoryCategory(raw.category),
     quantity: typeof raw.quantity === "number" ? raw.quantity : Number(raw.quantity) || 0,
     price: typeof raw.price === "number" ? raw.price : Number(raw.price) || 0,
-    minThreshold: typeof raw.minThreshold === "number" ? raw.minThreshold : 3,
+    minThreshold: typeof raw.minThreshold === "number" ? raw.minThreshold : 0,
     specs: raw.specs || "",
     pinoutNote: raw.pinoutNote || "",
     locationBin: raw.locationBin || "Main Lab Rack",
@@ -403,10 +447,9 @@ export function verifyLessonBOMStock(
     }
 
     const availableInLab = matched.quantity;
-    const status =
-      availableInLab > matched.minThreshold
-        ? ("in_stock" as const)
-        : ("low_stock" as const);
+    const status = !isLowStockItem(matched)
+      ? ("in_stock" as const)
+      : ("low_stock" as const);
 
     return {
       partName,

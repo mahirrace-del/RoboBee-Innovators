@@ -34,7 +34,7 @@ import {
   MessageSquare,
 } from "lucide-react";
 import { getUserRoleBadge } from "@/lib/permissions";
-import { normalizeCheckout, normalizeInventoryItem } from "@/lib/portalRelations";
+import { isLowStockItem, normalizeCheckout, normalizeInventoryItem } from "@/lib/portalRelations";
 import { NotificationCenter } from "@/components/NotificationCenter";
 import { AICopilotDrawer } from "@/components/AICopilotDrawer";
 
@@ -85,7 +85,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       collection(db, "inventory"),
       (snap) => {
         const items = snap.docs.map((d) => normalizeInventoryItem({ id: d.id, ...d.data() }));
-        setLowStockCount(items.filter((i) => i.quantity <= i.minThreshold).length);
+        setLowStockCount(items.filter((i) => isLowStockItem(i)).length);
       },
       () => {}
     );
@@ -206,16 +206,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     if (pathname === "/dashboard/tasks") return "Tasks";
     if (pathname === "/dashboard/attendance") return "Schedule & attendance";
     if (pathname === "/dashboard/competitions") return "Competitions";
-    if (pathname === "/dashboard/checkout") return "Equipment checkout";
+    if (pathname === "/dashboard/checkout") return "Equipment Checkout";
     if (pathname === "/dashboard/inventory") return "Inventory";
-    if (pathname === "/dashboard/bom") return "Project budgets";
+    if (pathname === "/dashboard/bom") return "Project BOM";
     if (pathname.startsWith("/dashboard/finance")) return "My Fees & Claims";
     if (pathname === "/dashboard/profile") return "My profile";
     if (pathname.startsWith("/dashboard/admin/curriculum")) return "Classroom";
     if (pathname.startsWith("/dashboard/admin/competitions")) return "Manage competitions";
     if (pathname.startsWith("/dashboard/admin/finance")) return "Treasury & Ledger";
     if (pathname.startsWith("/dashboard/admin/attendance")) return "Manage attendance";
-    if (pathname.startsWith("/dashboard/admin/requests")) return "Parts & Procurement";
+    if (pathname.startsWith("/dashboard/admin/requests")) return "Procurement Queue";
     if (pathname.startsWith("/dashboard/members")) return "Members & Access";
     return "RoboBEE Portal";
   };
@@ -309,12 +309,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           href="/dashboard/checkout"
           className={isAct("/dashboard/checkout")}
           onClick={closeSidebar}
-          title="Lab Requisition & Checkout"
+          title="Equipment Checkout"
         >
           <Cpu size={18} className={styles.navIcon} />
           {!sidebarCollapsed && (
             <>
-              <span className={styles.navLabel}>Lab Requisition</span>
+              <span className={styles.navLabel}>Equipment Checkout</span>
               {overdueCheckoutsCount > 0 && (
                 <span className={`${styles.navPill} ${styles.navPillAlert}`}>
                   {overdueCheckoutsCount} Overdue
@@ -436,15 +436,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               {!sidebarCollapsed && <span className={styles.navLabel}>Manage Attendance</span>}
             </Link>
             <Link
-              href="/dashboard/admin/requests"
-              className={isAct("/dashboard/admin/requests")}
-              onClick={closeSidebar}
-              title="Parts Requisition Queue"
-            >
-              <Package size={18} className={styles.navIcon} />
-              {!sidebarCollapsed && <span className={styles.navLabel}>Parts &amp; Procurement</span>}
-            </Link>
-            <Link
               href="/dashboard/members"
               className={isAct("/dashboard/members")}
               onClick={closeSidebar}
@@ -496,12 +487,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               )}
               {canManage("manage_store") && (
                 <Link
-                  href="/dashboard/admin/requests"
-                  className={isAct("/dashboard/admin/requests")}
+                  href="/dashboard/bom?tab=queue"
+                  className={isAct("/dashboard/bom")}
                   onClick={closeSidebar}
                 >
                   <Package size={18} className={styles.navIcon} />
-                  {!sidebarCollapsed && <span className={styles.navLabel}>Parts &amp; Procurement</span>}
+                  {!sidebarCollapsed && <span className={styles.navLabel}>Procurement Queue</span>}
                 </Link>
               )}
               {canManage("manage_competitions") && (

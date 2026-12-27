@@ -513,7 +513,7 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
 
                 <div className={styles.field}>
                   <label htmlFor="cs-desc" className={styles.label}>Overview &amp; Highlights</label>
-                  <textarea id="cs-desc" className={styles.textarea} rows={3} placeholder="Short summary of the event, mentorship plan, or key requirements (no need to cram prize pool or deadlines here — those have dedicated fields above)." value={description} onChange={(e) => setDescription(e.target.value)} />
+                  <textarea id="cs-desc" className={styles.textarea} rows={3} placeholder="Short summary of the event, tracks, or key requirements." value={description} onChange={(e) => setDescription(e.target.value)} />
                 </div>
               </div>
             </>

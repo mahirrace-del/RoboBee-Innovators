@@ -132,6 +132,12 @@ export interface ExpenseClaim {
   competition_name: string | null;
   inventory_item_id: string | null;
   inventory_item_name: string | null;
+  bom_id?: string | null;
+  bom_title?: string | null;
+  part_quantity?: number;
+  part_category?: string | null;
+  funding_target?: "lab" | "competition";
+  competition_expense_id?: string | null;
   receipt_path: string | null;
   receipt_signed_url?: string | null;
   receipt_ref: string | null;

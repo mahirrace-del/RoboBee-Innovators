@@ -50,10 +50,13 @@ function MemberFinanceContent() {
   // Expense claim state
   const [competitions, setCompetitions] = useState<Array<{ id: string; name: string }>>([]);
   const [inventoryItems, setInventoryItems] = useState<Array<{ id: string; name: string }>>([]);
+  const [boms, setBoms] = useState<Array<{ id: string; title: string; competition_id: string | null }>>([]);
   const [claimTitle, setClaimTitle] = useState("");
   const [claimCatId, setClaimCatId] = useState("");
   const [claimAmount, setClaimAmount] = useState("");
-  const [claimCompId, setClaimCompId] = useState("");
+  const [claimCompId, setClaimCompId] = useState(() => searchParams.get("competitionId") || "");
+  const [claimBomId, setClaimBomId] = useState(() => searchParams.get("bomId") || "");
+  const [claimQty, setClaimQty] = useState("1");
   const [claimInvId, setClaimInvId] = useState("");
   const [claimReceiptRef, setClaimReceiptRef] = useState("");
   const [claimNotes, setClaimNotes] = useState("");
@@ -100,6 +103,9 @@ function MemberFinanceContent() {
       .catch(() => {});
     getDocs(collection(db, "inventory"))
       .then((s) => setInventoryItems(s.docs.map((d) => ({ id: d.id, name: String(d.data().name || "Part") }))))
+      .catch(() => {});
+    treasuryFetch<{ boms: Array<{ id: string; title: string; competition_id: string | null }> }>("/api/boms")
+      .then((res) => setBoms(res.boms || []))
       .catch(() => {});
   }, [user]);
 
@@ -169,6 +175,7 @@ function MemberFinanceContent() {
     }
     const comp = competitions.find((c) => c.id === claimCompId);
     const inv = inventoryItems.find((i) => i.id === claimInvId);
+    const bomObj = boms.find((b) => b.id === claimBomId);
 
     setSubmittingClaim(true);
     try {
@@ -180,6 +187,10 @@ function MemberFinanceContent() {
           amountBdt: Number(claimAmount),
           competitionId: comp?.id || null,
           competitionName: comp?.name || null,
+          bomId: bomObj?.id || null,
+          bomTitle: bomObj?.title || searchParams.get("bomTitle") || null,
+          partQuantity: Math.max(1, parseInt(claimQty, 10) || 1),
+          fundingTarget: comp?.id ? "competition" : "lab",
           inventoryItemId: inv?.id || null,
           inventoryItemName: inv?.name || null,
           receiptRef: claimReceiptRef.trim() || null,
@@ -190,6 +201,8 @@ function MemberFinanceContent() {
       setClaimTitle("");
       setClaimAmount("");
       setClaimCompId("");
+      setClaimBomId("");
+      setClaimQty("1");
       setClaimInvId("");
       setClaimReceiptRef("");
       setClaimNotes("");
@@ -516,6 +529,32 @@ function MemberFinanceContent() {
                     placeholder="e.g. 1450"
                     value={claimAmount}
                     onChange={(e) => setClaimAmount(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className={styles.fieldGrid2}>
+                <div>
+                  <label className={styles.label}>Linked Project BOM (Optional)</label>
+                  <select className={styles.select} value={claimBomId} onChange={(e) => {
+                    setClaimBomId(e.target.value);
+                    const b = boms.find((x) => x.id === e.target.value);
+                    if (b?.competition_id && !claimCompId) setClaimCompId(b.competition_id);
+                  }}>
+                    <option value="">None</option>
+                    {boms.map((b) => (
+                      <option key={b.id} value={b.id}>{b.title}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={styles.label}>Quantity</label>
+                  <input
+                    type="number"
+                    min={1}
+                    className={styles.input}
+                    value={claimQty}
+                    onChange={(e) => setClaimQty(e.target.value)}
                   />
                 </div>
               </div>

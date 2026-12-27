@@ -2356,7 +2356,7 @@ export default function MessagingControlPanel() {
               <label style={{ fontSize: "0.76rem", fontWeight: 700 }}>Full Name</label>
               <input
                 type="text"
-                placeholder="e.g. Rafi / Team Member"
+                placeholder="Full name"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 style={{ width: "100%", padding: "0.55rem", borderRadius: "8px", border: "1px solid #ccc", marginTop: "0.25rem" }}

@@ -98,6 +98,9 @@ export async function POST(req: NextRequest) {
       receiptPath = await uploadReceiptDataUrl(body.receiptDataUrl, "claims");
     }
 
+    const fundingTarget = body?.competitionId ? (body?.fundingTarget === "lab" ? "lab" : "competition") : "lab";
+    const partQuantity = Math.max(1, Math.floor(Number(body?.partQuantity || 1)));
+
     const { data: inserted, error } = await supabaseAdmin
       .from("expense_claims")
       .insert({
@@ -110,6 +113,11 @@ export async function POST(req: NextRequest) {
         competition_name: body?.competitionName || null,
         inventory_item_id: body?.inventoryItemId || null,
         inventory_item_name: body?.inventoryItemName || null,
+        bom_id: body?.bomId || null,
+        bom_title: body?.bomTitle || null,
+        part_quantity: partQuantity,
+        part_category: body?.partCategory || null,
+        funding_target: fundingTarget,
         receipt_path: receiptPath,
         receipt_ref: String(body?.receiptRef || "").trim() || null,
         notes: String(body?.notes || "").trim() || null,

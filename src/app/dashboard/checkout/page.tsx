@@ -2,16 +2,15 @@
 
 import { useAuth } from "@/context/AuthContext";
 import { db } from "@/lib/firebase";
-import { 
-  collection, 
-  onSnapshot, 
-  doc, 
-  updateDoc, 
-  addDoc, 
-  deleteDoc, 
-  serverTimestamp, 
-  increment, 
-  getDocs
+import {
+  collection,
+  onSnapshot,
+  doc,
+  updateDoc,
+  addDoc,
+  deleteDoc,
+  serverTimestamp,
+  increment,
 } from "firebase/firestore";
 import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
@@ -29,11 +28,13 @@ import {
   Clock,
 } from "lucide-react";
 import {
-  normalizeInventoryItem,
+  isLowStockItem,
   normalizeCheckout,
-  RelationalInventoryItem,
+  normalizeInventoryCategory,
+  normalizeInventoryItem,
   RelationalCheckout,
-  INVENTORY_CATEGORIES,
+  RelationalInventoryItem,
+  STANDARD_INVENTORY_CATEGORIES,
 } from "@/lib/portalRelations";
 
 export default function CheckoutDashboard() {
@@ -46,9 +47,14 @@ export default function CheckoutDashboard() {
   const [partRequests, setPartRequests] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Search and Category filters
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
+
+  const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
+  const flash = (text: string, error = false) => {
+    setToast({ text, error });
+    setTimeout(() => setToast(null), 3500);
+  };
 
   // Checkout Modal State
   const [selectedPart, setSelectedPart] = useState<RelationalInventoryItem | null>(null);
@@ -62,10 +68,10 @@ export default function CheckoutDashboard() {
   const [linkedCompetitionId, setLinkedCompetitionId] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
 
-  // Hardware Requisition Modal State (for out-of-stock or missing gear)
+  // Request Missing Gear Modal State
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [reqPartName, setReqPartName] = useState("");
-  const [reqCategory, setReqCategory] = useState<string>(INVENTORY_CATEGORIES[1]);
+  const [reqCategory, setReqCategory] = useState<string>(STANDARD_INVENTORY_CATEGORIES[1]);
   const [reqQty, setReqQty] = useState(1);
   const [reqCost, setReqCost] = useState("");
   const [reqReason, setReqReason] = useState("");
@@ -73,41 +79,25 @@ export default function CheckoutDashboard() {
   const [submittingReq, setSubmittingReq] = useState(false);
 
   useEffect(() => {
-    const purgeLegacyHardware = async () => {
-      try {
-        const legacySnap = await getDocs(collection(db, "hardware"));
-        if (!legacySnap.empty) {
-          const deletePromises = legacySnap.docs.map(d => deleteDoc(doc(db, "hardware", d.id)));
-          await Promise.all(deletePromises);
-        }
-      } catch (err) {
-        console.warn("Legacy hardware check/cleanup notice:", err);
-      }
-    };
-    purgeLegacyHardware();
-
-    const unsubInventory = onSnapshot(collection(db, "inventory"), (snap) => {
-      const items = snap.docs.map(d => normalizeInventoryItem(d.id, d.data()));
-      setStoreParts(items);
-      setLoading(false);
-    }, (error) => {
-      console.error("Error reading store inventory:", error);
-      setLoading(false);
-    });
+    const unsubInventory = onSnapshot(
+      collection(db, "inventory"),
+      (snap) => {
+        setStoreParts(snap.docs.map((d) => normalizeInventoryItem(d.id, d.data())));
+        setLoading(false);
+      },
+      () => setLoading(false)
+    );
 
     const unsubCheckouts = onSnapshot(collection(db, "checkouts"), (snap) => {
-      const active = snap.docs.map(d => normalizeCheckout(d.id, d.data()));
-      setCheckouts(active);
-    }, (error) => {
-      console.error("Error reading checkouts:", error);
+      setCheckouts(snap.docs.map((d) => normalizeCheckout(d.id, d.data())));
     });
 
     const unsubComps = onSnapshot(collection(db, "competitions"), (snap) => {
-      setCompetitions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      setCompetitions(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     });
 
     const unsubReqs = onSnapshot(collection(db, "partRequests"), (snap) => {
-      setPartRequests(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      setPartRequests(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     });
 
     return () => {
@@ -119,35 +109,36 @@ export default function CheckoutDashboard() {
   }, []);
 
   const categories = useMemo(() => {
-    const set = new Set<string>(INVENTORY_CATEGORIES);
-    storeParts.forEach(p => {
-      if (p.category && p.category.trim()) {
-        set.add(p.category.trim());
-      }
+    const set = new Set<string>(STANDARD_INVENTORY_CATEGORIES);
+    storeParts.forEach((p) => {
+      if (p.category) set.add(normalizeInventoryCategory(p.category));
     });
     return ["All", ...Array.from(set)];
   }, [storeParts]);
 
   const filteredParts = useMemo(() => {
-    return storeParts.filter(part => {
-      const matchesCategory = selectedCategory === "All" || part.category === selectedCategory;
-      const matchesSearch = part.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (part.category && part.category.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (part.specs && part.specs.toLowerCase().includes(searchQuery.toLowerCase()));
+    const q = searchQuery.toLowerCase().trim();
+    return storeParts.filter((part) => {
+      const cat = normalizeInventoryCategory(part.category);
+      const matchesCategory = selectedCategory === "All" || cat === selectedCategory;
+      const matchesSearch =
+        !q ||
+        part.name.toLowerCase().includes(q) ||
+        cat.toLowerCase().includes(q) ||
+        (part.specs || "").toLowerCase().includes(q);
       return matchesCategory && matchesSearch;
     });
   }, [storeParts, selectedCategory, searchQuery]);
 
   const visibleCheckouts = useMemo(() => {
-    if (canManageStore) {
-      return checkouts;
-    }
-    return checkouts.filter(c => c.checkedOutBy === user?.email || c.userId === user?.uid);
+    if (canManageStore) return checkouts;
+    return checkouts.filter((c) => c.checkedOutBy === user?.email || c.userId === user?.uid);
   }, [checkouts, canManageStore, user]);
 
-  const overdueCheckouts = useMemo(() => {
-    return visibleCheckouts.filter(c => c.isOverdue);
-  }, [visibleCheckouts]);
+  const overdueCheckouts = useMemo(
+    () => visibleCheckouts.filter((c) => c.isOverdue),
+    [visibleCheckouts]
+  );
 
   const handleOpenCheckoutModal = (part: RelationalInventoryItem) => {
     if (part.quantity <= 0) return;
@@ -165,22 +156,21 @@ export default function CheckoutDashboard() {
     if (!user || !selectedPart) return;
 
     if (checkoutQty > selectedPart.quantity) {
-      alert(`Only ${selectedPart.quantity} units are currently available in the store.`);
+      flash(`Only ${selectedPart.quantity} available on shelf.`, true);
       return;
     }
 
-    const compObj = competitions.find(c => c.id === linkedCompetitionId);
-
+    const compObj = competitions.find((c) => c.id === linkedCompetitionId);
     setIsProcessing(true);
     try {
       await updateDoc(doc(db, "inventory", selectedPart.id), {
-        quantity: increment(-checkoutQty)
+        quantity: increment(-checkoutQty),
       });
 
       await addDoc(collection(db, "checkouts"), {
         partId: selectedPart.id,
         partName: selectedPart.name,
-        category: selectedPart.category || "General",
+        category: normalizeInventoryCategory(selectedPart.category),
         quantity: checkoutQty,
         checkedOutBy: user.email,
         userId: user.uid,
@@ -190,32 +180,29 @@ export default function CheckoutDashboard() {
         competitionId: linkedCompetitionId || null,
         competitionName: compObj ? compObj.name : null,
         status: "Checked Out",
-        notes: checkoutNote.trim()
+        notes: checkoutNote.trim(),
       });
 
       setSelectedPart(null);
+      flash(`Checked out ${checkoutQty}x ${selectedPart.name}.`);
     } catch (err: any) {
-      console.error("Checkout error:", err);
-      alert("Failed to checkout part: " + (err.message || "Unknown error"));
+      flash("Checkout failed: " + (err?.message || "Unknown error"), true);
     } finally {
       setIsProcessing(false);
     }
   };
 
   const handleReturn = async (checkout: RelationalCheckout) => {
-    if (!window.confirm(`Return ${checkout.quantity}x ${checkout.partName} back to store inventory?`)) {
-      return;
-    }
+    if (!window.confirm(`Return ${checkout.quantity}x ${checkout.partName} to lab shelf?`)) return;
 
     try {
       await updateDoc(doc(db, "inventory", checkout.partId), {
-        quantity: increment(checkout.quantity || 1)
+        quantity: increment(checkout.quantity || 1),
       });
-
       await deleteDoc(doc(db, "checkouts", checkout.id));
+      flash(`Returned ${checkout.quantity}x ${checkout.partName}.`);
     } catch (err: any) {
-      console.error("Return error:", err);
-      alert("Failed to return part: " + (err.message || "Unknown error"));
+      flash("Return failed: " + (err?.message || "Unknown error"), true);
     }
   };
 
@@ -223,16 +210,16 @@ export default function CheckoutDashboard() {
     e.preventDefault();
     if (!user || !reqPartName.trim()) return;
     setSubmittingReq(true);
-    const compObj = competitions.find(c => c.id === reqCompId);
+    const compObj = competitions.find((c) => c.id === reqCompId);
     const estTotal = (Number(reqCost) || 0) * Math.max(1, reqQty);
     try {
       await addDoc(collection(db, "partRequests"), {
         partName: reqPartName.trim(),
-        category: reqCategory,
+        category: normalizeInventoryCategory(reqCategory),
         quantity: Math.max(1, reqQty),
         estimatedUnitCost: Number(reqCost) || 0,
         estimatedTotalCost: estTotal,
-        reason: reqReason.trim() || "Lab Requisition Request",
+        reason: reqReason.trim() || "Equipment Checkout request",
         competitionId: reqCompId || null,
         competitionName: compObj ? compObj.name : null,
         requestedBy: user.email,
@@ -241,32 +228,15 @@ export default function CheckoutDashboard() {
         createdAt: new Date().toISOString(),
       });
 
-      if (estTotal > 0) {
-        await addDoc(collection(db, "treasury_expenses"), {
-          title: `Lab Requisition: ${Math.max(1, reqQty)}x ${reqPartName.trim()}`,
-          category: "Lab Requisitions & Sensors",
-          type: "expense",
-          amount: estTotal,
-          status: "pending",
-          submittedByUid: user.uid,
-          submittedByName: userData?.name || user.displayName || user.email || "Member",
-          competitionId: reqCompId || null,
-          competitionName: compObj ? compObj.name : null,
-          notes: reqReason.trim() || "Hardware requisition from Checkout Desk",
-          date: new Date().toISOString(),
-        });
-      }
-
       setShowRequestModal(false);
       setReqPartName("");
       setReqQty(1);
       setReqCost("");
       setReqReason("");
       setReqCompId("");
-      alert("Hardware requisition submitted to Lab Logistics & Treasury Queue!");
-    } catch (err) {
-      console.error("Error submitting requisition:", err);
-      alert("Failed to submit hardware requisition.");
+      flash("Request submitted. For competition purchases, use Project BOM.");
+    } catch {
+      flash("Failed to submit request.", true);
     } finally {
       setSubmittingReq(false);
     }
@@ -283,80 +253,101 @@ export default function CheckoutDashboard() {
   };
 
   if (loading) {
-    return <div style={{ padding: "3rem", textAlign: "center", color: "var(--text-secondary)" }}>Connecting to Store Inventory...</div>;
+    return (
+      <div style={{ padding: "3rem", textAlign: "center", color: "#6f665e" }}>
+        Loading lab equipment...
+      </div>
+    );
   }
 
   return (
     <div className={styles.container}>
-      {/* Header */}
       <div className={styles.header}>
         <div>
           <h1 className={styles.title}>
-            <Cpu size={28} color="var(--accent-primary)" />
-            Hardware Checkout &amp; Requisition Desk
+            <Cpu size={26} color="#84243a" />
+            Equipment Checkout
           </h1>
           <p className={styles.subtitle}>
-            Sign out components with expected return dates, link gear to competitions, or request missing hardware
+            Sign out tools and components from the lab shelf and track returns.
           </p>
         </div>
-        <div className={styles.headerActions} style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
+        <div className={styles.headerActions} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
           <button
             onClick={() => setShowRequestModal(true)}
             className={styles.btnCheckout}
-            style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", padding: "0.55rem 0.95rem" }}
+            style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", padding: "0.5rem 0.9rem" }}
           >
-            <PlusCircle size={16} /> Request Missing Gear
+            <PlusCircle size={15} /> Request Part
           </button>
+          <Link href="/dashboard/bom" className={styles.storeLinkBtn}>
+            <span>Project BOM</span>
+            <ArrowUpRight size={15} />
+          </Link>
           <Link href="/dashboard/inventory" className={styles.storeLinkBtn}>
-            <span>Component Ledger</span>
-            <ArrowUpRight size={16} />
+            <span>Inventory</span>
+            <ArrowUpRight size={15} />
           </Link>
         </div>
       </div>
 
-      {/* Overdue Custody Warning Banner */}
-      {overdueCheckouts.length > 0 && (
-        <div style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "1rem",
-          padding: "0.9rem 1.15rem",
-          marginBottom: "1.25rem",
-          borderRadius: "10px",
-          background: "rgba(239, 68, 68, 0.12)",
-          border: "1px solid rgba(239, 68, 68, 0.35)",
-          color: "#FCA5A5",
-          flexWrap: "wrap",
-        }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-            <AlertTriangle size={20} color="#EF4444" />
-            <span style={{ fontSize: "0.86rem" }}>
-              <strong>{overdueCheckouts.length} Checked-Out Component(s) Overdue:</strong>{" "}
-              {overdueCheckouts.map(c => `${c.partName} (${c.userName})`).join(", ")}
-            </span>
-          </div>
-          <span style={{ fontSize: "0.75rem", fontFamily: "var(--font-mono)", color: "#F87171" }}>
-            PLEASE RETURN TO LAB LOCKER
-          </span>
+      {toast && (
+        <div
+          style={{
+            padding: "0.65rem 1rem",
+            borderRadius: 8,
+            marginBottom: "1rem",
+            fontSize: "0.84rem",
+            fontWeight: 700,
+            background: toast.error ? "#fef2f2" : "#ecfdf5",
+            border: `1px solid ${toast.error ? "#fecaca" : "#a7f3d0"}`,
+            color: toast.error ? "#b91c1c" : "#065f46",
+          }}
+        >
+          {toast.text}
         </div>
       )}
 
-      {/* Controls Bar: Search & Category Pills */}
+      {overdueCheckouts.length > 0 && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "1rem",
+            padding: "0.8rem 1rem",
+            marginBottom: "1rem",
+            borderRadius: 10,
+            background: "#fef2f2",
+            border: "1px solid #fecaca",
+            color: "#991b1b",
+            flexWrap: "wrap",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "0.55rem" }}>
+            <AlertTriangle size={18} color="#dc2626" />
+            <span style={{ fontSize: "0.84rem" }}>
+              <strong>{overdueCheckouts.length} overdue item(s):</strong>{" "}
+              {overdueCheckouts.map((c) => `${c.partName} (${c.userName})`).join(", ")}
+            </span>
+          </div>
+        </div>
+      )}
+
       <div className={styles.controlsBar}>
         <div style={{ position: "relative" }}>
-          <Search size={18} color="var(--text-secondary)" style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)" }} />
-          <input 
+          <Search size={17} color="#8a7f74" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)" }} />
+          <input
             type="text"
-            placeholder="Search parts by name, category, or technical specs..."
+            placeholder="Search parts..."
             className={styles.searchBar}
-            style={{ paddingLeft: "2.4rem" }}
+            style={{ paddingLeft: "2.3rem" }}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
         </div>
 
-        <div className={styles.categoryPills}>
+        <div className={styles.categoryPills} style={{ flexWrap: "wrap" }}>
           {categories.map((cat) => (
             <button
               key={cat}
@@ -369,9 +360,7 @@ export default function CheckoutDashboard() {
         </div>
       </div>
 
-      {/* 2-Column Grid */}
       <div className={styles.grid}>
-        {/* Left: Available Store Parts */}
         <div>
           <div className={styles.sectionTitle}>
             <span>Available Lab Components</span>
@@ -381,56 +370,44 @@ export default function CheckoutDashboard() {
           <div className={styles.panel}>
             {filteredParts.length === 0 ? (
               <div className={styles.emptyState}>
-                <Cpu size={40} color="var(--text-secondary)" style={{ opacity: 0.5 }} />
-                <div className={styles.emptyStateTitle}>No Store Parts Available</div>
-                <div className={styles.emptyStateDesc}>
-                  {storeParts.length === 0 
-                    ? "Your store inventory is currently empty. Add parts in the Store to make them available for sign-out." 
-                    : "No parts match your search or selected category filter."}
-                </div>
-                {canManageStore && storeParts.length === 0 && (
-                  <Link href="/dashboard/inventory" className={styles.storeLinkBtn} style={{ marginTop: "0.5rem" }}>
-                    Go to Store &amp; Add Parts
-                  </Link>
-                )}
+                <Cpu size={36} color="#8a7f74" style={{ opacity: 0.5 }} />
+                <div className={styles.emptyStateTitle}>No matching components</div>
+                <div className={styles.emptyStateDesc}>Try a different search term or category.</div>
               </div>
             ) : (
               <div className={styles.list}>
-                {filteredParts.map(part => {
+                {filteredParts.map((part) => {
                   const isAvailable = part.quantity > 0;
-                  const isLow = isAvailable && part.quantity <= (part.minThreshold || 2);
+                  const isLow = isAvailable && isLowStockItem(part);
                   return (
                     <div key={part.id} className={styles.itemCard}>
                       <div className={styles.itemInfo}>
                         <div className={styles.itemName}>{part.name}</div>
                         {part.specs && (
-                          <div style={{ fontSize: "0.75rem", color: "#6f665e", marginBottom: "0.25rem" }}>
+                          <div style={{ fontSize: "0.74rem", color: "#6f665e", marginBottom: 3 }}>
                             {part.specs}
                           </div>
                         )}
                         <div className={styles.metaRow}>
-                          <span className={styles.categoryTag}>{part.category || "General"}</span>
+                          <span className={styles.categoryTag}>{part.category}</span>
                           <span className={`${styles.stockBadge} ${isAvailable ? styles.stockInStock : styles.stockOut}`}>
-                            {isAvailable ? `${part.quantity} in lab` : "Out of Stock"}
+                            {isAvailable ? `${part.quantity} on shelf` : "Out of Stock"}
                           </span>
                           {isLow && (
-                            <span style={{ fontSize: "0.7rem", color: "#9c6f18", fontWeight: 700 }}>
-                              LOW STOCK
+                            <span style={{ fontSize: "0.7rem", color: "#b45309", fontWeight: 700 }}>
+                              Low Stock
                             </span>
                           )}
                           {part.price ? (
-                            <span style={{ fontSize: "0.75rem", color: "var(--text-secondary)", fontFamily: "var(--font-mono)" }}>
-                              <span style={{ marginRight: '0.2rem' }}>৳</span>{part.price.toLocaleString()}
+                            <span style={{ fontSize: "0.75rem", color: "#6f665e" }}>
+                              ৳{part.price.toLocaleString()}
                             </span>
                           ) : null}
                         </div>
                       </div>
 
                       {isAvailable ? (
-                        <button
-                          className={styles.btnCheckout}
-                          onClick={() => handleOpenCheckoutModal(part)}
-                        >
+                        <button className={styles.btnCheckout} onClick={() => handleOpenCheckoutModal(part)}>
                           Check Out
                         </button>
                       ) : (
@@ -438,7 +415,7 @@ export default function CheckoutDashboard() {
                           className={styles.btnReturn}
                           onClick={() => {
                             setReqPartName(part.name);
-                            setReqCategory(part.category || "Sensors");
+                            setReqCategory(part.category);
                             setReqCost(String(part.price || ""));
                             setShowRequestModal(true);
                           }}
@@ -454,91 +431,72 @@ export default function CheckoutDashboard() {
           </div>
         </div>
 
-        {/* Right: Active Checked Out Items & Requisitions */}
-        <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
           <div>
             <div className={styles.sectionTitle}>
-              <span>{canManageStore ? "All Checked Out Custody Logs" : "My Checked Out Custody"}</span>
+              <span>{canManageStore ? "Active Checkouts" : "My Checkouts"}</span>
               <span className={styles.countBadge}>{visibleCheckouts.length} active</span>
             </div>
 
             <div className={styles.panel}>
               {visibleCheckouts.length === 0 ? (
                 <div className={styles.emptyState}>
-                  <CheckCircle2 size={40} color="var(--text-secondary)" style={{ opacity: 0.5 }} />
-                  <div className={styles.emptyStateTitle}>All Parts Accounted For</div>
-                  <div className={styles.emptyStateDesc}>
-                    {canManageStore 
-                      ? "No items are currently signed out of the lab store." 
-                      : "You haven't checked out any components yet. Choose an available part on the left to sign it out."}
-                  </div>
+                  <CheckCircle2 size={36} color="#8a7f74" style={{ opacity: 0.5 }} />
+                  <div className={styles.emptyStateTitle}>No active checkouts</div>
+                  <div className={styles.emptyStateDesc}>All lab equipment is currently on the shelf.</div>
                 </div>
               ) : (
                 <div className={styles.list}>
-                  {visibleCheckouts.map(item => {
-                    const canReturnThis = canManageStore || item.checkedOutBy === user?.email || item.userId === user?.uid;
+                  {visibleCheckouts.map((item) => {
+                    const canReturnThis =
+                      canManageStore || item.checkedOutBy === user?.email || item.userId === user?.uid;
                     return (
                       <div
                         key={item.id}
                         className={styles.itemCard}
-                        style={item.isOverdue ? { borderColor: "rgba(239, 68, 68, 0.45)", background: "rgba(239, 68, 68, 0.06)" } : undefined}
+                        style={item.isOverdue ? { borderColor: "#fecaca", background: "#fef2f2" } : undefined}
                       >
                         <div className={styles.itemInfo}>
                           <div className={styles.itemName} style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
-                            <span>{item.quantity > 1 ? `${item.quantity}x ` : ""}{item.partName}</span>
+                            <span>
+                              {item.quantity > 1 ? `${item.quantity}x ` : ""}
+                              {item.partName}
+                            </span>
                             {item.isOverdue && (
-                              <span style={{
-                                fontSize: "0.65rem",
-                                padding: "0.12rem 0.45rem",
-                                borderRadius: "999px",
-                                background: "rgba(239, 68, 68, 0.2)",
-                                color: "#F87171",
-                                border: "1px solid rgba(239, 68, 68, 0.4)",
-                                fontWeight: 700,
-                              }}>
-                                OVERDUE
+                              <span style={{ fontSize: "0.66rem", padding: "0.12rem 0.45rem", borderRadius: 999, background: "#fee2e2", color: "#b91c1c", fontWeight: 700 }}>
+                                Overdue
                               </span>
                             )}
                           </div>
                           <div className={styles.metaRow}>
-                            <span className={styles.categoryTag}>{item.category || "General"}</span>
-                            <span style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}>
+                            <span className={styles.categoryTag}>{item.category}</span>
+                            <span style={{ fontSize: "0.74rem", color: "#6f665e" }}>
                               Out: {formatDate(item.checkedOutAt)}
                             </span>
                             {item.expectedReturnDate && (
-                              <span style={{
-                                fontSize: "0.73rem",
-                                color: item.isOverdue ? "#F87171" : "#9c6f18",
-                                fontFamily: "var(--font-mono)",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: "0.25rem"
-                              }}>
+                              <span style={{ fontSize: "0.73rem", color: item.isOverdue ? "#b91c1c" : "#9c6f18", display: "inline-flex", alignItems: "center", gap: 3 }}>
                                 <Calendar size={11} /> Due: {item.expectedReturnDate}
                               </span>
                             )}
                           </div>
                           <div className={styles.itemDesc}>
-                            Custodian: <span className={styles.borrowerTag}>{item.userName || item.checkedOutBy}</span>
+                            With: <span className={styles.borrowerTag}>{item.userName || item.checkedOutBy}</span>
                             {item.competitionName && (
-                              <div style={{ fontSize: "0.75rem", color: "#9c6f18", marginTop: "2px", display: "flex", alignItems: "center", gap: "0.25rem" }}>
+                              <div style={{ fontSize: "0.74rem", color: "#9c6f18", marginTop: 2, display: "flex", alignItems: "center", gap: 3 }}>
                                 <Trophy size={11} /> {item.competitionName}
                               </div>
                             )}
-                            {item.notes ? (
-                              <div style={{ fontStyle: "italic", marginTop: "2px", color: "#6f665e" }}>
+                            {item.notes && (
+                              <div style={{ fontStyle: "italic", marginTop: 2, color: "#6f665e" }}>
                                 &ldquo;{item.notes}&rdquo;
                               </div>
-                            ) : null}
+                            )}
                           </div>
                         </div>
 
                         {canReturnThis && (
-                          <button
-                            className={styles.btnReturn}
-                            onClick={() => handleReturn(item)}
-                          >
-                            Return Part
+                          <button className={styles.btnReturn} onClick={() => handleReturn(item)}>
+                            Return
                           </button>
                         )}
                       </div>
@@ -549,12 +507,11 @@ export default function CheckoutDashboard() {
             </div>
           </div>
 
-          {/* Pending Hardware Requisitions */}
           {partRequests.length > 0 && (
             <div>
               <div className={styles.sectionTitle}>
-                <span>Active Hardware Requisitions</span>
-                <span className={styles.countBadge}>{partRequests.length} logged</span>
+                <span>Recent Part Requests</span>
+                <span className={styles.countBadge}>{partRequests.length}</span>
               </div>
               <div className={styles.panel}>
                 <div className={styles.list}>
@@ -565,19 +522,19 @@ export default function CheckoutDashboard() {
                           {req.quantity || 1}x {req.partName}
                         </div>
                         <div className={styles.metaRow}>
-                          <span className={styles.categoryTag}>{req.category || "Hardware"}</span>
+                          <span className={styles.categoryTag}>{req.category || "General"}</span>
                           {req.estimatedTotalCost > 0 && (
-                            <span style={{ fontSize: "0.75rem", fontFamily: "var(--font-mono)", color: "#9c6f18", fontWeight: 700 }}>
-                              Est. <span style={{ marginRight: '0.2rem' }}>৳</span>{req.estimatedTotalCost.toLocaleString()}
+                            <span style={{ fontSize: "0.74rem", color: "#9c6f18", fontWeight: 700 }}>
+                              Est. ৳{req.estimatedTotalCost.toLocaleString()}
                             </span>
                           )}
-                          <span style={{ fontSize: "0.72rem", color: "#6f665e", display: "inline-flex", alignItems: "center", gap: "0.25rem" }}>
+                          <span style={{ fontSize: "0.72rem", color: "#6f665e", display: "inline-flex", alignItems: "center", gap: 3 }}>
                             <Clock size={11} /> {req.status || "pending"}
                           </span>
                         </div>
                         <div className={styles.itemDesc}>
-                          Requested by {req.requestedByName || req.requestedBy}
-                          {req.competitionName ? ` • For ${req.competitionName}` : ""}
+                          By {req.requestedByName || req.requestedBy}
+                          {req.competitionName ? ` · ${req.competitionName}` : ""}
                         </div>
                       </div>
                     </div>
@@ -589,41 +546,53 @@ export default function CheckoutDashboard() {
         </div>
       </div>
 
-      {/* Checkout Confirmation Modal */}
+      {/* Checkout Modal (Warm Ivory summary box) */}
       {selectedPart && (
         <div className={styles.modalOverlay} onClick={() => setSelectedPart(null)}>
           <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
-              <div className={styles.modalTitle}>Check Out Lab Component</div>
+              <div className={styles.modalTitle}>Check Out Component</div>
               <button className={styles.closeBtn} onClick={() => setSelectedPart(null)}>
                 <X size={20} />
               </button>
             </div>
 
             <form onSubmit={handleConfirmCheckout}>
-              <div style={{ marginBottom: "1.25rem", padding: "0.85rem", background: "rgba(0,0,0,0.3)", borderRadius: "6px" }}>
-                <div style={{ fontWeight: 700, fontSize: "1.05rem", color: "var(--text-primary)" }}>{selectedPart.name}</div>
-                <div style={{ fontSize: "0.85rem", color: "var(--accent-primary)", marginTop: "4px" }}>
-                  {selectedPart.quantity} units currently available in store
+              <div
+                style={{
+                  marginBottom: "1.1rem",
+                  padding: "0.85rem 1rem",
+                  background: "#faf8f4",
+                  border: "1px solid #dfd7cc",
+                  borderRadius: 10,
+                }}
+              >
+                <div style={{ fontWeight: 800, fontSize: "1rem", color: "#27211d" }}>
+                  {selectedPart.name}
+                </div>
+                <div style={{ fontSize: "0.82rem", color: "#84243a", fontWeight: 600, marginTop: 3 }}>
+                  {selectedPart.quantity} available on shelf
                 </div>
               </div>
 
               <div className={styles.formGroup}>
-                <label className={styles.label}>Quantity to Sign Out</label>
-                <input 
+                <label className={styles.label}>Quantity</label>
+                <input
                   type="number"
                   min={1}
                   max={selectedPart.quantity}
                   value={checkoutQty}
-                  onChange={(e) => setCheckoutQty(Math.max(1, Math.min(selectedPart.quantity, parseInt(e.target.value) || 1)))}
+                  onChange={(e) =>
+                    setCheckoutQty(Math.max(1, Math.min(selectedPart.quantity, parseInt(e.target.value, 10) || 1)))
+                  }
                   className={styles.input}
                   required
                 />
               </div>
 
               <div className={styles.formGroup}>
-                <label className={styles.label}>Expected Return Date</label>
-                <input 
+                <label className={styles.label}>Return Date</label>
+                <input
                   type="date"
                   value={expectedReturnDate}
                   onChange={(e) => setExpectedReturnDate(e.target.value)}
@@ -633,24 +602,26 @@ export default function CheckoutDashboard() {
               </div>
 
               <div className={styles.formGroup}>
-                <label className={styles.label}>Connected Competition / Project (Optional)</label>
+                <label className={styles.label}>Competition / Project (Optional)</label>
                 <select
                   value={linkedCompetitionId}
                   onChange={(e) => setLinkedCompetitionId(e.target.value)}
                   className={styles.input}
                 >
-                  <option value="">General Lab Research / Unlinked</option>
-                  {competitions.map(c => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
+                  <option value="">General Lab Work</option>
+                  {competitions.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
                   ))}
                 </select>
               </div>
 
               <div className={styles.formGroup}>
-                <label className={styles.label}>Purpose / Engineering Note</label>
-                <input 
+                <label className={styles.label}>Note</label>
+                <input
                   type="text"
-                  placeholder="e.g. Line Follower PID sensor array testing..."
+                  placeholder="Optional note"
                   value={checkoutNote}
                   onChange={(e) => setCheckoutNote(e.target.value)}
                   className={styles.input}
@@ -662,7 +633,7 @@ export default function CheckoutDashboard() {
                   Cancel
                 </button>
                 <button type="submit" className={styles.btnPrimary} disabled={isProcessing}>
-                  {isProcessing ? "Signing Out..." : `Confirm Sign Out (${checkoutQty})`}
+                  {isProcessing ? "Checking out..." : `Confirm Checkout (${checkoutQty})`}
                 </button>
               </div>
             </form>
@@ -670,23 +641,23 @@ export default function CheckoutDashboard() {
         </div>
       )}
 
-      {/* Hardware Requisition Modal */}
+      {/* Request Missing Part Modal */}
       {showRequestModal && (
         <div className={styles.modalOverlay} onClick={() => setShowRequestModal(false)}>
           <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
-              <div className={styles.modalTitle}>Request New / Restock Lab Hardware</div>
+              <div className={styles.modalTitle}>Request Missing Part</div>
               <button className={styles.closeBtn} onClick={() => setShowRequestModal(false)}>
                 <X size={20} />
               </button>
             </div>
             <form onSubmit={handleSubmitHardwareRequest}>
               <div className={styles.formGroup}>
-                <label className={styles.label}>Component Name &amp; Model</label>
+                <label className={styles.label}>Component Name</label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. STM32F411 BlackPill or Pololu QTR-8RC"
+                  placeholder="Component name"
                   value={reqPartName}
                   onChange={(e) => setReqPartName(e.target.value)}
                   className={styles.input}
@@ -695,18 +666,16 @@ export default function CheckoutDashboard() {
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
                 <div className={styles.formGroup}>
                   <label className={styles.label}>Category</label>
-                  <select
-                    value={reqCategory}
-                    onChange={(e) => setReqCategory(e.target.value)}
-                    className={styles.input}
-                  >
-                    {INVENTORY_CATEGORIES.map(c => (
-                      <option key={c} value={c}>{c}</option>
+                  <select value={reqCategory} onChange={(e) => setReqCategory(e.target.value)} className={styles.input}>
+                    {STANDARD_INVENTORY_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
                     ))}
                   </select>
                 </div>
                 <div className={styles.formGroup}>
-                  <label className={styles.label}>Quantity Needed</label>
+                  <label className={styles.label}>Quantity</label>
                   <input
                     type="number"
                     min={1}
@@ -723,32 +692,30 @@ export default function CheckoutDashboard() {
                   <input
                     type="number"
                     min={0}
-                    placeholder="e.g. 450"
+                    placeholder="0"
                     value={reqCost}
                     onChange={(e) => setReqCost(e.target.value)}
                     className={styles.input}
                   />
                 </div>
                 <div className={styles.formGroup}>
-                  <label className={styles.label}>Link to Competition</label>
-                  <select
-                    value={reqCompId}
-                    onChange={(e) => setReqCompId(e.target.value)}
-                    className={styles.input}
-                  >
+                  <label className={styles.label}>Competition</label>
+                  <select value={reqCompId} onChange={(e) => setReqCompId(e.target.value)} className={styles.input}>
                     <option value="">General Lab Stock</option>
-                    {competitions.map(c => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
+                    {competitions.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
                     ))}
                   </select>
                 </div>
               </div>
               <div className={styles.formGroup}>
-                <label className={styles.label}>Engineering Justification</label>
+                <label className={styles.label}>Purpose</label>
                 <input
                   type="text"
                   required
-                  placeholder="Why is this sensor/actuator required?"
+                  placeholder="Where will this be used?"
                   value={reqReason}
                   onChange={(e) => setReqReason(e.target.value)}
                   className={styles.input}
@@ -759,7 +726,7 @@ export default function CheckoutDashboard() {
                   Cancel
                 </button>
                 <button type="submit" className={styles.btnPrimary} disabled={submittingReq}>
-                  {submittingReq ? "Submitting..." : "Submit Requisition"}
+                  {submittingReq ? "Submitting..." : "Submit Request"}
                 </button>
               </div>
             </form>

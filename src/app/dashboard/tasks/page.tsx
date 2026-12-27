@@ -2051,7 +2051,7 @@ export default function TasksPage() {
                     className={styles.input}
                     value={newQueryText}
                     onChange={(e) => setNewQueryText(e.target.value)}
-                    placeholder="Write a query or instruction (e.g. 'Work on this thing, forget the last query')..."
+                    placeholder="Add a note or update..."
                     style={{ flex: 1, fontSize: "0.82rem", padding: "0.5rem 0.75rem" }}
                   />
                   <button

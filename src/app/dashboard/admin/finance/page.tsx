@@ -105,8 +105,9 @@ function AdminFinanceContent() {
   const [voidReason, setVoidReason] = useState("");
   const [voiding, setVoiding] = useState(false);
 
-  // Payout wallet picker per claim
+  // Payout wallet picker & inventory tracking per claim
   const [claimPayoutWallet, setClaimPayoutWallet] = useState<Record<string, string>>({});
+  const [claimTrackInv, setClaimTrackInv] = useState<Record<string, boolean>>({});
 
   const flashToast = (msg: string) => {
     setToast(msg);
@@ -234,14 +235,30 @@ function AdminFinanceContent() {
     }
   };
 
-  const handleReviewClaim = async (id: string, action: "approve" | "reject") => {
+  const handleReviewClaim = async (cl: ExpenseClaim, action: "approve" | "reject") => {
     try {
-      const payoutAccountId = claimPayoutWallet[id] || overview?.accounts[0]?.id;
-      await treasuryFetch(`/api/treasury/claims/${id}/review`, {
+      const selectedSource =
+        claimPayoutWallet[cl.id] ||
+        (cl.competition_id ? "__comp_pool__" : overview?.accounts[0]?.id || "");
+      const isCompPool = selectedSource === "__comp_pool__" && Boolean(cl.competition_id);
+      const trackInventory = claimTrackInv[cl.id] ?? Boolean(cl.bom_id || cl.inventory_item_id);
+
+      await treasuryFetch(`/api/treasury/claims/${cl.id}/review`, {
         method: "POST",
-        body: JSON.stringify({ action, payoutAccountId }),
+        body: JSON.stringify({
+          action,
+          fundingTarget: isCompPool ? "competition" : "lab",
+          payoutAccountId: isCompPool ? null : selectedSource,
+          trackInventory,
+        }),
       });
-      flashToast(action === "approve" ? "Claim approved & posted as expense!" : "Claim declined.");
+      flashToast(
+        action === "approve"
+          ? isCompPool
+            ? `Claim approved & deducted from ${cl.competition_name || "Competition"} Pool!`
+            : "Claim approved & posted as expense!"
+          : "Claim declined."
+      );
       await loadAll();
     } catch (err: any) {
       setError(err?.message || "Failed to process claim.");
@@ -997,6 +1014,8 @@ function AdminFinanceContent() {
                         <strong>{cl.title}</strong>
                         <div style={{ fontSize: "0.78rem", color: "#6f665e" }}>
                           By {cl.submitted_by_name} • {cl.category_name}
+                          {cl.competition_name ? ` • ${cl.competition_name}` : ""}
+                          {cl.bom_title ? ` • BOM: ${cl.bom_title}` : ""}
                         </div>
                         {cl.notes && <div style={{ fontSize: "0.76rem", color: "#5a524b", marginTop: 2 }}>{cl.notes}</div>}
                       </div>
@@ -1004,24 +1023,37 @@ function AdminFinanceContent() {
                         {formatBdt(cl.amount_bdt)}
                       </strong>
                     </div>
-                    <div style={{ display: "flex", gap: "0.45rem", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap" }}>
-                      <select
-                        className={styles.select}
-                        style={{ width: 170, minHeight: 34, padding: "0.25rem 0.5rem", fontSize: "0.78rem" }}
-                        value={claimPayoutWallet[cl.id] || overview?.accounts[0]?.id || ""}
-                        onChange={(e) => setClaimPayoutWallet((prev) => ({ ...prev, [cl.id]: e.target.value }))}
-                      >
-                        {(overview?.accounts || []).map((a) => (
-                          <option key={a.id} value={a.id}>Pay from {a.name}</option>
-                        ))}
-                      </select>
-                      {cl.receipt_signed_url && (
-                        <button type="button" className={styles.secondaryBtn} style={{ padding: "0.35rem 0.65rem", fontSize: "0.78rem" }} onClick={() => setReceiptView({ url: cl.receipt_signed_url!, title: cl.title })}>
-                          Receipt
-                        </button>
-                      )}
-                      <button type="button" className={styles.successBtn} onClick={() => handleReviewClaim(cl.id, "approve")}>Approve</button>
-                      <button type="button" className={styles.dangerBtn} onClick={() => handleReviewClaim(cl.id, "reject")}>Reject</button>
+                    <div style={{ display: "flex", gap: "0.45rem", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "0.76rem", color: "#5c534b", cursor: "pointer" }}>
+                        <input
+                          type="checkbox"
+                          checked={claimTrackInv[cl.id] ?? Boolean(cl.bom_id || cl.inventory_item_id)}
+                          onChange={(e) => setClaimTrackInv((prev) => ({ ...prev, [cl.id]: e.target.checked }))}
+                        />
+                        Track part in Inventory
+                      </label>
+                      <div style={{ display: "flex", gap: "0.45rem", alignItems: "center", flexWrap: "wrap" }}>
+                        <select
+                          className={styles.select}
+                          style={{ width: 215, minHeight: 34, padding: "0.25rem 0.5rem", fontSize: "0.78rem" }}
+                          value={claimPayoutWallet[cl.id] || (cl.competition_id ? "__comp_pool__" : overview?.accounts[0]?.id || "")}
+                          onChange={(e) => setClaimPayoutWallet((prev) => ({ ...prev, [cl.id]: e.target.value }))}
+                        >
+                          {cl.competition_id && (
+                            <option value="__comp_pool__">Competition Pool: {cl.competition_name || "Event"}</option>
+                          )}
+                          {(overview?.accounts || []).map((a) => (
+                            <option key={a.id} value={a.id}>Pay from {a.name}</option>
+                          ))}
+                        </select>
+                        {cl.receipt_signed_url && (
+                          <button type="button" className={styles.secondaryBtn} style={{ padding: "0.35rem 0.65rem", fontSize: "0.78rem" }} onClick={() => setReceiptView({ url: cl.receipt_signed_url!, title: cl.title })}>
+                            Receipt
+                          </button>
+                        )}
+                        <button type="button" className={styles.successBtn} onClick={() => handleReviewClaim(cl, "approve")}>Approve</button>
+                        <button type="button" className={styles.dangerBtn} onClick={() => handleReviewClaim(cl, "reject")}>Reject</button>
+                      </div>
                     </div>
                   </div>
                 ))}

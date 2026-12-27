@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   collection,
   addDoc,
@@ -396,6 +397,13 @@ export default function AdminCompetitionsPage() {
                   >
                     <Wallet size={14} /> Event Pool &amp; Expenses
                   </button>
+                  <Link
+                    href={`/dashboard/bom?competitionId=${comp.id}`}
+                    className={styles.secondaryBtn}
+                    style={{ textDecoration: "none" }}
+                  >
+                    <BookOpen size={13} /> BOM &amp; Parts
+                  </Link>
                   {comp.visibility !== "members_only" && (
                     <button
                       type="button"
