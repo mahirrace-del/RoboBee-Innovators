@@ -23,7 +23,9 @@ const outfit = Outfit({
 });
 
 const DEFAULT_TITLE = "RoboBee Innovators | Robotics Lab & STEM Academy in Bangladesh";
-const googleVerification = process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION?.trim();
+const googleVerification =
+  process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION?.trim() ||
+  "yxMD1NWJrFq-b0qFuSUgrfqv77U0wp74btSlckpt73g";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
