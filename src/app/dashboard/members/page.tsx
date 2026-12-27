@@ -18,6 +18,9 @@ import {
 import { treasuryFetch } from "@/lib/treasuryClient";
 import {
   formatBdt,
+  formatMonthShort,
+  getBillingStartMonthOptions,
+  getDefaultBillingStartMonth,
   type BillingMatrixRow,
   type ExpenseClaim,
   type PaymentSubmission,
@@ -87,6 +90,9 @@ function MembersHubContent() {
   const [appFilter, setAppFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
   const [reqFilter, setReqFilter] = useState<"pending" | "approved" | "rejected" | "all">("pending");
   const [appCoursesMap, setAppCoursesMap] = useState<Record<string, CourseTrackId[]>>({});
+  const [appStartMonthMap, setAppStartMonthMap] = useState<Record<string, string>>({});
+  const startMonthOptions = useMemo(() => getBillingStartMonthOptions(), []);
+  const defaultStartMonth = useMemo(() => getDefaultBillingStartMonth(), []);
 
   // Drawers & Modals
   const [drawerMember, setDrawerMember] = useState<{ uid: string; tab: MemberDrawerTab } | null>(null);
@@ -310,6 +316,7 @@ function MembersHubContent() {
         );
 
         if (decision === "approved") {
+          const billingStartMonth = appStartMonthMap[app.key] || defaultStartMonth;
           await treasuryFetch("/api/treasury/billing-matrix", {
             method: "POST",
             body: JSON.stringify({
@@ -318,6 +325,7 @@ function MembersHubContent() {
               name: app.name,
               email: app.email,
               role: "member",
+              billingStartMonth,
               sendWelcomeNotification: true,
             }),
           }).catch(() => {});
@@ -334,7 +342,9 @@ function MembersHubContent() {
           portalUrl,
         });
         setWelcomeBanner({ name: app.name, message: msg, phone: app.phone });
-        flashToast(`Approved ${app.name}, initialized billing & sent welcome notification!`);
+        flashToast(
+          `Approved ${app.name} (monthly fee starts ${formatMonthShort(appStartMonthMap[app.key] || defaultStartMonth)}) & sent welcome notification!`
+        );
         await loadConnectedData();
       } else {
         flashToast(`Declined application for ${app.name}.`);
@@ -674,7 +684,21 @@ function MembersHubContent() {
                   <div style={{ fontSize: "0.78rem", color: "#6f665e" }}>
                     {[app.email, app.phone, app.classLevel, app.institution].filter(Boolean).join(" • ")}
                   </div>
-                  <div style={{ display: "flex", gap: "0.45rem", marginTop: "0.6rem" }}>
+                  <div style={{ display: "flex", gap: "0.45rem", marginTop: "0.6rem", flexWrap: "wrap", alignItems: "center" }}>
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem", fontSize: "0.74rem", color: "#5c534b", fontWeight: 700 }}>
+                      Starts:
+                      <select
+                        className={styles.select}
+                        aria-label={`Monthly fee start month for ${app.name}`}
+                        style={{ width: 112, minHeight: 31, padding: "0.18rem 0.4rem", fontSize: "0.76rem" }}
+                        value={appStartMonthMap[app.key] || defaultStartMonth}
+                        onChange={(e) => setAppStartMonthMap((prev) => ({ ...prev, [app.key]: e.target.value }))}
+                      >
+                        {startMonthOptions.map((opt) => (
+                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                      </select>
+                    </label>
                     <button type="button" className={styles.successBtn} disabled={busyKey === app.key} onClick={() => handleReviewApp(app, "approved")}>
                       <CheckCircle2 size={13} /> Approve
                     </button>
@@ -796,6 +820,20 @@ function MembersHubContent() {
                             <option key={c.id} value={c.id}>{c.name}</option>
                           ))}
                         </select>
+                        <label style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem", fontSize: "0.76rem", color: "#5c534b", fontWeight: 700 }}>
+                          Monthly Fee Starts:
+                          <select
+                            className={styles.select}
+                            aria-label={`Monthly fee start month for ${app.name}`}
+                            style={{ width: 118, minHeight: 34, fontSize: "0.8rem" }}
+                            value={appStartMonthMap[app.key] || defaultStartMonth}
+                            onChange={(e) => setAppStartMonthMap((prev) => ({ ...prev, [app.key]: e.target.value }))}
+                          >
+                            {startMonthOptions.map((opt) => (
+                              <option key={opt.value} value={opt.value}>{opt.label}</option>
+                            ))}
+                          </select>
+                        </label>
                         <button type="button" className={styles.successBtn} disabled={busyKey === app.key} onClick={() => handleReviewApp(app, "approved")}>
                           Approve &amp; Init Billing
                         </button>

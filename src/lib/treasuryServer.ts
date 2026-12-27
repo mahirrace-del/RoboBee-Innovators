@@ -392,8 +392,14 @@ export async function ensureMemberFeeProfile(
     joinedAt?: string;
     createdAt?: string;
     accessPaused?: boolean;
+    billingStartMonth?: string;
   }
 ) {
+  const explicitStartMonth =
+    userData.billingStartMonth && /^\d{4}-\d{2}$/.test(userData.billingStartMonth)
+      ? userData.billingStartMonth
+      : null;
+
   const { data: existing } = await supabaseAdmin
     .from("member_fee_profiles")
     .select("*")
@@ -401,11 +407,12 @@ export async function ensureMemberFeeProfile(
     .maybeSingle();
 
   if (existing) {
-    // Keep display metadata fresh without overriding billing config
+    // Keep display metadata fresh without overriding billing config (unless billingStartMonth explicitly passed)
     const needsSync =
       (userData.name && userData.name !== existing.member_name) ||
       (userData.email && userData.email !== existing.member_email) ||
-      (userData.memberCode && userData.memberCode !== existing.member_code);
+      (userData.memberCode && userData.memberCode !== existing.member_code) ||
+      (explicitStartMonth && explicitStartMonth !== existing.billing_start_month);
     if (needsSync) {
       const { data: updated } = await supabaseAdmin
         .from("member_fee_profiles")
@@ -413,6 +420,7 @@ export async function ensureMemberFeeProfile(
           member_name: userData.name || existing.member_name,
           member_email: userData.email || existing.member_email,
           member_code: userData.memberCode || existing.member_code,
+          ...(explicitStartMonth ? { billing_start_month: explicitStartMonth } : {}),
           updated_at: new Date().toISOString(),
         })
         .eq("member_uid", uid)
@@ -435,7 +443,7 @@ export async function ensureMemberFeeProfile(
       billing_status: isExempt ? "exempt" : "standard",
       enrollment_fee_bdt: isExempt ? 0 : 1000,
       monthly_fee_bdt: isExempt ? 0 : 1000,
-      billing_start_month: currentMonth,
+      billing_start_month: explicitStartMonth || currentMonth,
       access_paused: Boolean(userData.accessPaused),
       updated_by_uid: "system",
     })

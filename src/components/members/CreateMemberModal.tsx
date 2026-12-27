@@ -14,6 +14,11 @@ import {
   generateTemporaryPassword,
 } from "@/lib/welcomeMessage";
 import { treasuryFetch } from "@/lib/treasuryClient";
+import {
+  formatMonthShort,
+  getBillingStartMonthOptions,
+  getDefaultBillingStartMonth,
+} from "@/lib/treasuryTypes";
 import styles from "@/components/treasury/treasury-ui.module.css";
 
 export function CreateMemberModal({
@@ -36,9 +41,12 @@ export function CreateMemberModal({
     classLevel: "Class 5",
     institution: "",
     role: "member" as "member" | "admin",
+    billingStartMonth: getDefaultBillingStartMonth(),
     allowedCourses: ["junior_explorers"] as CourseTrackId[],
     unlockAllClasses: false,
   });
+  const startMonthOptions = getBillingStartMonthOptions();
+  const currentMonthKey = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}`;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [created, setCreated] = useState<{
@@ -108,6 +116,7 @@ export function CreateMemberModal({
           email: cleanEmail,
           memberCode,
           role: form.role,
+          billingStartMonth: form.billingStartMonth,
           sendWelcomeNotification: true,
         }),
       }).catch(() => {});
@@ -139,6 +148,7 @@ export function CreateMemberModal({
       classLevel: "Class 5",
       institution: "",
       role: "member",
+      billingStartMonth: getDefaultBillingStartMonth(),
       allowedCourses: ["junior_explorers"],
       unlockAllClasses: false,
     });
@@ -341,6 +351,28 @@ export function CreateMemberModal({
                   </select>
                 </div>
               </div>
+
+              {form.role === "member" && (
+                <div>
+                  <label className={styles.label}>Monthly Fee Starts</label>
+                  <select
+                    className={styles.select}
+                    value={form.billingStartMonth}
+                    onChange={(e) => setForm({ ...form, billingStartMonth: e.target.value })}
+                  >
+                    {startMonthOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  {form.billingStartMonth > currentMonthKey && (
+                    <div style={{ fontSize: "0.75rem", color: "#065f46", marginTop: 4, fontWeight: 600 }}>
+                      Enrollment fee bills now; monthly fee starts {formatMonthShort(form.billingStartMonth)}.
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div>
                 <span className={styles.label}>Unlocked Course Tracks</span>

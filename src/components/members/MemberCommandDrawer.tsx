@@ -82,6 +82,7 @@ export function MemberCommandDrawer({
   const [billingStatus, setBillingStatus] = useState<BillingStatus>("standard");
   const [enrollmentFee, setEnrollmentFee] = useState("1000");
   const [monthlyFee, setMonthlyFee] = useState("1000");
+  const [billingStartMonth, setBillingStartMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [savingBilling, setSavingBilling] = useState(false);
 
   // Quick collect form inside Billing tab
@@ -138,6 +139,7 @@ export function MemberCommandDrawer({
       setBillingStatus(fp?.billing_status || "standard");
       setEnrollmentFee(String(fp?.enrollment_fee_bdt ?? 1000));
       setMonthlyFee(String(fp?.monthly_fee_bdt ?? 1000));
+      setBillingStartMonth(fp?.billing_start_month || new Date().toISOString().slice(0, 7));
     } catch (err: any) {
       setError(err?.message || "Failed to load member snapshot.");
     } finally {
@@ -245,6 +247,7 @@ export function MemberCommandDrawer({
           billingStatus,
           enrollmentFeeBdt: billingStatus === "exempt" ? 0 : Number(enrollmentFee || 0),
           monthlyFeeBdt: billingStatus === "exempt" ? 0 : Number(monthlyFee || 0),
+          billingStartMonth,
           accessPaused: isTargetAdmin ? false : accessPaused,
         }),
       });
@@ -344,6 +347,25 @@ export function MemberCommandDrawer({
       onUpdated?.();
     } catch (err: any) {
       setError(err?.message || "Failed to waive invoice.");
+    }
+  };
+
+  const handleDeleteInvoice = async (inv: MemberInvoice) => {
+    if (!window.confirm(`Delete unpaid invoice "${inv.title}" (${formatBdt(inv.amount_due_bdt)})?`)) return;
+    setError("");
+    try {
+      await treasuryFetch("/api/treasury/billing-matrix", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "delete_invoice",
+          invoiceId: inv.id,
+        }),
+      });
+      setNotice(`Deleted "${inv.title}".`);
+      await loadSnapshot();
+      onUpdated?.();
+    } catch (err: any) {
+      setError(err?.message || "Failed to delete invoice.");
     }
   };
 
@@ -1025,6 +1047,17 @@ export function MemberCommandDrawer({
                   </div>
                 </div>
               </div>
+              {billingStatus !== "exempt" && (
+                <div style={{ marginTop: "0.55rem", maxWidth: 210 }}>
+                  <label className={styles.label}>Monthly Starts</label>
+                  <input
+                    type="month"
+                    className={styles.input}
+                    value={billingStartMonth}
+                    onChange={(e) => setBillingStartMonth(e.target.value)}
+                  />
+                </div>
+              )}
               <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "0.7rem" }}>
                 <button type="button" className={styles.secondaryBtn} disabled={savingBilling} onClick={handleSaveBillingPlan}>
                   {savingBilling ? "Saving..." : "Save Billing Plan"}
@@ -1251,17 +1284,29 @@ export function MemberCommandDrawer({
                               <button type="button" className={styles.secondaryBtn} style={{ padding: "0.2rem 0.45rem", fontSize: "0.72rem" }} onClick={() => handleWaiveInvoice(inv.id)}>OK</button>
                             </div>
                           ) : (
-                            <button
-                              type="button"
-                              className={styles.secondaryBtn}
-                              style={{ padding: "0.2rem 0.48rem", fontSize: "0.72rem" }}
-                              onClick={() => {
-                                setWaivingInvId(inv.id);
-                                setWaiveReason("");
-                              }}
-                            >
-                              Waive
-                            </button>
+                            <div style={{ display: "flex", gap: "0.3rem" }}>
+                              <button
+                                type="button"
+                                className={styles.secondaryBtn}
+                                style={{ padding: "0.2rem 0.48rem", fontSize: "0.72rem" }}
+                                onClick={() => {
+                                  setWaivingInvId(inv.id);
+                                  setWaiveReason("");
+                                }}
+                              >
+                                Waive
+                              </button>
+                              {inv.status === "unpaid" && Number(inv.amount_paid_bdt || 0) === 0 && (
+                                <button
+                                  type="button"
+                                  className={styles.dangerBtn}
+                                  style={{ padding: "0.2rem 0.48rem", fontSize: "0.72rem" }}
+                                  onClick={() => handleDeleteInvoice(inv)}
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </div>
                           )
                         )}
                       </div>

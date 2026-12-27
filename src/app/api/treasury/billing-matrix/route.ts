@@ -234,16 +234,20 @@ export async function POST(req: NextRequest) {
       if (!memberUid) {
         return NextResponse.json({ ok: false, error: "memberUid is required." }, { status: 400 });
       }
+      const currentMonth = getCurrentMonthKey();
+      const rawStartMonth = String(body?.billingStartMonth || "").trim();
+      const billingStartMonth = /^\d{4}-\d{2}$/.test(rawStartMonth) ? rawStartMonth : currentMonth;
+
       const prof = await ensureMemberFeeProfile(memberUid, {
         name: body?.name,
         email: body?.email,
         memberCode: body?.memberCode,
         role: body?.role || "member",
+        billingStartMonth,
       });
 
       let createdCount = 0;
       if (prof.billing_status !== "exempt") {
-        const currentMonth = getCurrentMonthKey();
         if (Number(prof.enrollment_fee_bdt) > 0) {
           const { error } = await supabaseAdmin.from("member_invoices").insert({
             member_uid: memberUid,
@@ -257,15 +261,17 @@ export async function POST(req: NextRequest) {
           });
           if (!error) createdCount++;
         }
-        if (Number(prof.monthly_fee_bdt) > 0) {
+        // Only bill the monthly fee immediately if their start month is current or earlier.
+        // Future start months (e.g. joining Dec 27, starting Jan 2027) get billed when that month is generated.
+        if (Number(prof.monthly_fee_bdt) > 0 && billingStartMonth <= currentMonth) {
           const { error } = await supabaseAdmin.from("member_invoices").insert({
             member_uid: memberUid,
             invoice_type: "monthly",
-            billing_month: currentMonth,
-            title: `Monthly Fee — ${currentMonth}`,
+            billing_month: billingStartMonth,
+            title: `Monthly Fee — ${formatMonthShort(billingStartMonth)}`,
             amount_due_bdt: Number(prof.monthly_fee_bdt),
             amount_paid_bdt: 0,
-            due_date: `${currentMonth}-05`,
+            due_date: `${billingStartMonth}-05`,
             status: "unpaid",
             created_by_uid: caller.uid,
           });
@@ -280,7 +286,9 @@ export async function POST(req: NextRequest) {
           recipientName: body?.name || prof.member_name,
           title: "Welcome to RoboBee Innovators!",
           message:
-            "Your membership is now active. Check your Classes to start learning and My Fees & Claims for your lab dues.",
+            billingStartMonth > currentMonth
+              ? `Your membership is now active. Enrollment fee is ready in My Fees & Claims, and monthly fees start ${formatMonthShort(billingStartMonth)}.`
+              : "Your membership is now active. Check your Classes to start learning and My Fees & Claims for your lab dues.",
           type: "membership_approved",
           link: "/dashboard",
           senderEmail: caller.email,
@@ -295,10 +303,10 @@ export async function POST(req: NextRequest) {
         action: "billing_initialized",
         actorUid: caller.uid,
         actorName: caller.name,
-        afterJson: { createdInvoices: createdCount, billingStatus: prof.billing_status },
+        afterJson: { createdInvoices: createdCount, billingStatus: prof.billing_status, billingStartMonth },
       });
 
-      return NextResponse.json({ ok: true, profile: prof, createdInvoices: createdCount });
+      return NextResponse.json({ ok: true, profile: prof, createdInvoices: createdCount, billingStartMonth });
     }
 
     // 2. Bulk-generate monthly invoices for all non-exempt active members
@@ -319,6 +327,12 @@ export async function POST(req: NextRequest) {
       for (const prof of profiles || []) {
         const fee = Number(prof.monthly_fee_bdt || 0);
         if (fee <= 0) {
+          skipped++;
+          continue;
+        }
+        // Respect each member's billing_start_month so future joiners aren't billed early
+        const startMonth = typeof prof.billing_start_month === "string" ? prof.billing_start_month.trim() : "";
+        if (/^\d{4}-\d{2}$/.test(startMonth) && billingMonth < startMonth) {
           skipped++;
           continue;
         }
@@ -544,6 +558,47 @@ export async function POST(req: NextRequest) {
       });
 
       return NextResponse.json({ ok: true, invoice: updated });
+    }
+
+    // 5b. Delete an unpaid mistaken invoice (never allows deleting paid/partial invoices)
+    if (action === "delete_invoice") {
+      const invoiceId = String(body?.invoiceId || "").trim();
+      if (!invoiceId) {
+        return NextResponse.json({ ok: false, error: "invoiceId is required." }, { status: 400 });
+      }
+      const { data: before } = await supabaseAdmin
+        .from("member_invoices")
+        .select("*")
+        .eq("id", invoiceId)
+        .maybeSingle();
+      if (!before) {
+        return NextResponse.json({ ok: false, error: "Invoice not found." }, { status: 404 });
+      }
+      if (before.status !== "unpaid" || Number(before.amount_paid_bdt || 0) > 0) {
+        return NextResponse.json(
+          { ok: false, error: "Only completely unpaid invoices can be deleted. Waive or void paid items instead." },
+          { status: 409 }
+        );
+      }
+
+      const { error: delErr } = await supabaseAdmin
+        .from("member_invoices")
+        .delete()
+        .eq("id", invoiceId);
+      if (delErr) throw delErr;
+
+      await logAudit({
+        entityType: "invoice",
+        entityId: invoiceId,
+        memberUid: before.member_uid,
+        action: "invoice_deleted",
+        actorUid: caller.uid,
+        actorName: caller.name,
+        beforeJson: before,
+        reason: String(body?.reason || "Removed unpaid invoice").trim() || null,
+      });
+
+      return NextResponse.json({ ok: true, deletedId: invoiceId });
     }
 
     // 6. Admin 1-click Collect Fee (Cash / bKash / Bank) across 1+ invoices

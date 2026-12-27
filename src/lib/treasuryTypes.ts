@@ -272,6 +272,27 @@ export function formatMonthShort(ym: string | null | undefined): string {
   return date.toLocaleDateString("en-US", { month: "short", year: "numeric" });
 }
 
+/**
+ * Smart default for monthly billing start month:
+ * On or after the 20th of the month, defaults to the next month so late-month joiners
+ * aren't billed a full month for a few remaining days.
+ */
+export function getDefaultBillingStartMonth(now: Date = new Date()): string {
+  const day = now.getDate();
+  const base = new Date(now.getFullYear(), now.getMonth() + (day >= 20 ? 1 : 0), 1);
+  return `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export function getBillingStartMonthOptions(now: Date = new Date(), count = 6): Array<{ value: string; label: string }> {
+  const opts: Array<{ value: string; label: string }> = [];
+  for (let i = 0; i < count; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+    const value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    opts.push({ value, label: formatMonthShort(value) });
+  }
+  return opts;
+}
+
 export type FounderLoanDirection = "founder_to_lab" | "lab_to_founder";
 export type FounderEntryType =
   | "founder_salary"
