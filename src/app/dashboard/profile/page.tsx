@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
 import { CLASS_LEVEL_OPTIONS, GENDER_OPTIONS } from "@/lib/memberOptions";
 import {
@@ -8,12 +9,18 @@ import {
   ProfileChangeRequestDoc,
   PROFILE_FIELD_LABELS,
 } from "@/lib/profileChangeTypes";
+import { deriveMemberIdCardData } from "@/lib/memberIdCardTypes";
+import { exportMemberIdCardsPDF, type IdCardPdfFormat } from "@/lib/memberIdCardGenerator";
+import { IdCardCanvasStage } from "@/components/members/IdCardCanvasStage";
 import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  CreditCard,
+  Download,
   Eye,
   EyeOff,
+  FileText,
   KeyRound,
   Lock,
   Mail,
@@ -24,7 +31,7 @@ import {
 import styles from "../lab/lab.module.css";
 
 export default function ProfilePage() {
-  const { user, userData, role } = useAuth();
+  const { user, userData, role, canManage } = useAuth();
 
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
@@ -58,6 +65,28 @@ export default function ProfilePage() {
   const memberCode = user
     ? String(userData?.memberCode || "").trim() || `RB-${user.uid.slice(0, 6).toUpperCase()}`
     : "";
+
+  const [exportingCardFormat, setExportingCardFormat] = useState<IdCardPdfFormat | null>(null);
+  const myCardData = useMemo(() => {
+    if (!user) return null;
+    return deriveMemberIdCardData({
+      ...(userData || {}),
+      uid: user.uid,
+      email: currentPortalEmail,
+      name: userData?.name || user.displayName || "",
+      memberCode,
+    });
+  }, [user, userData, currentPortalEmail, memberCode]);
+
+  const handleDownloadOwnCard = async (fmt: IdCardPdfFormat) => {
+    if (!myCardData) return;
+    setExportingCardFormat(fmt);
+    try {
+      await exportMemberIdCardsPDF([myCardData], fmt);
+    } finally {
+      setExportingCardFormat(null);
+    }
+  };
 
   const loadMyRequests = useCallback(async () => {
     if (!user) return;
@@ -899,6 +928,111 @@ export default function ProfilePage() {
           </div>
         </form>
       </div>
+
+      {myCardData && role !== "pending" && role !== "declined" && (
+        <div
+          className="glass-panel"
+          style={{
+            marginTop: "1.75rem",
+            padding: "1.5rem",
+            display: "flex",
+            flexDirection: "column",
+            gap: "1rem",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "flex-start",
+              flexWrap: "wrap",
+              gap: "0.85rem",
+            }}
+          >
+            <div>
+              <h2
+                style={{
+                  fontSize: "1.2rem",
+                  margin: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <CreditCard size={19} color="#0D7383" /> Official RoboBee Member ID Card
+              </h2>
+              <p style={{ margin: "0.25rem 0 0 0", fontSize: "0.84rem", color: "var(--text-secondary)" }}>
+                Synced live from your profile ({myCardData.memberId} · Valid From {myCardData.validFrom}) with scannable Smart vCard QR &amp; Code-128 barcode.
+              </p>
+            </div>
+            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                disabled={Boolean(exportingCardFormat)}
+                onClick={() => handleDownloadOwnCard("bleed")}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  background: "#0D7383",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: 8,
+                  padding: "0.55rem 0.95rem",
+                  fontSize: "0.8rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                <Download size={14} />
+                {exportingCardFormat === "bleed" ? "Generating…" : "Ready-to-Print PDF (Bleed)"}
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(exportingCardFormat)}
+                onClick={() => handleDownloadOwnCard("clean")}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  background: "#ffffff",
+                  color: "#1e293b",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 8,
+                  padding: "0.55rem 0.9rem",
+                  fontSize: "0.8rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                <FileText size={14} /> Clean CR80 PDF
+              </button>
+              {(role === "admin" || canManage("manage_members")) && user && (
+                <Link
+                  href={`/dashboard/admin/id-cards?uid=${encodeURIComponent(user.uid)}`}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    background: "#6B0F24",
+                    color: "#ffffff",
+                    borderRadius: 8,
+                    padding: "0.55rem 0.9rem",
+                    fontSize: "0.8rem",
+                    fontWeight: 700,
+                    textDecoration: "none",
+                  }}
+                >
+                  Open ID Card Studio
+                </Link>
+              )}
+            </div>
+          </div>
+
+          <IdCardCanvasStage card={myCardData} compact />
+        </div>
+      )}
     </div>
   );
 }

@@ -1,0 +1,18 @@
+.studioGrid {
+  display: grid;
+  grid-template-columns: minmax(240px, 285px) minmax(0, 1.18fr) minmax(295px, 370px);
+  gap: 1.15rem;
+  align-items: start;
+}
+
+@media (max-width: 1220px) {
+  .studioGrid {
+    grid-template-columns: minmax(240px, 280px) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .studioGrid {
+    grid-template-columns: 1fr;
+  }
+}

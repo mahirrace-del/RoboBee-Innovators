@@ -32,6 +32,7 @@ import {
   Globe,
   Users,
   MessageSquare,
+  CreditCard,
 } from "lucide-react";
 import { getUserRoleBadge } from "@/lib/permissions";
 import { isLowStockItem, normalizeCheckout, normalizeInventoryItem } from "@/lib/portalRelations";
@@ -445,6 +446,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               {!sidebarCollapsed && <span className={styles.navLabel}>Members &amp; Access</span>}
             </Link>
             <Link
+              href="/dashboard/admin/id-cards"
+              className={isAct("/dashboard/admin/id-cards")}
+              onClick={closeSidebar}
+              title="Member ID Card Studio & Print PDF"
+            >
+              <CreditCard size={18} className={styles.navIcon} />
+              {!sidebarCollapsed && <span className={styles.navLabel}>Member ID Cards</span>}
+            </Link>
+            <Link
               href="/dashboard/admin/public-site"
               className={isAct("/dashboard/admin/public-site")}
               onClick={closeSidebar}
@@ -480,10 +490,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 </Link>
               )}
               {canManage("manage_members") && (
-                <Link href="/dashboard/members" className={isAct("/dashboard/members")} onClick={closeSidebar}>
-                  <Users size={18} className={styles.navIcon} />
-                  {!sidebarCollapsed && <span className={styles.navLabel}>Manage Members</span>}
-                </Link>
+                <>
+                  <Link href="/dashboard/members" className={isAct("/dashboard/members")} onClick={closeSidebar}>
+                    <Users size={18} className={styles.navIcon} />
+                    {!sidebarCollapsed && <span className={styles.navLabel}>Manage Members</span>}
+                  </Link>
+                  <Link href="/dashboard/admin/id-cards" className={isAct("/dashboard/admin/id-cards")} onClick={closeSidebar}>
+                    <CreditCard size={18} className={styles.navIcon} />
+                    {!sidebarCollapsed && <span className={styles.navLabel}>Member ID Cards</span>}
+                  </Link>
+                </>
               )}
               {canManage("manage_store") && (
                 <Link

@@ -20,6 +20,7 @@ import {
   Receipt,
   CheckSquare,
   Cpu,
+  CreditCard,
 } from "lucide-react";
 import { doc, updateDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -59,7 +60,7 @@ export function MemberCommandDrawer({
   onOpenResetPassword?: (m: { id: string; name?: string; email?: string; phone?: string; memberCode?: string }) => void;
   onOpenReceipt?: (url: string, title?: string) => void;
 }) {
-  const { user: currentUser, role: callerRole } = useAuth();
+  const { user: currentUser, role: callerRole, canManage } = useAuth();
   const [tab, setTab] = useState<MemberDrawerTab>(initialTab);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -721,6 +722,15 @@ export function MemberCommandDrawer({
                   <KeyRound size={14} /> Reset Password
                 </button>
               )}
+              {(callerRole === "admin" || canManage("manage_members")) && (
+                <Link
+                  href={`/dashboard/admin/id-cards?uid=${encodeURIComponent(memberUid)}`}
+                  className={styles.primaryBtn}
+                  style={{ textDecoration: "none", background: "#0D7383", borderColor: "#0B5E6D" }}
+                >
+                  <CreditCard size={14} /> ID Card Studio
+                </Link>
+              )}
               {member.phone && (
                 <a
                   href={buildWhatsAppDeepLink(member.phone, `Hi ${member.name}, reaching out from RoboBee Innovators!`)}
@@ -1076,7 +1086,16 @@ export function MemberCommandDrawer({
                   >
                     <Bell size={13} /> In-App Remind
                   </button>
-                  {member.phone && (
+                  {(callerRole === "admin" || canManage("manage_members")) && (
+                <Link
+                  href={`/dashboard/admin/id-cards?uid=${encodeURIComponent(memberUid)}`}
+                  className={styles.primaryBtn}
+                  style={{ textDecoration: "none", background: "#0D7383", borderColor: "#0B5E6D" }}
+                >
+                  <CreditCard size={14} /> ID Card Studio
+                </Link>
+              )}
+              {member.phone && (
                     <a
                       href={buildWhatsAppDeepLink(member.phone, whatsappReminderText)}
                       target="_blank"

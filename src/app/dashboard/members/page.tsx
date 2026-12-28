@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback, Suspense } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -44,6 +45,7 @@ import {
   Cpu,
   Wallet,
   RefreshCw,
+  CreditCard,
 } from "lucide-react";
 
 type HubTab = "members" | "inbox" | "recruitment" | "profile_requests";
@@ -429,6 +431,9 @@ function MembersHubContent() {
           </p>
         </div>
         <div className={styles.headerActions}>
+          <Link href="/dashboard/admin/id-cards" className={styles.goldBtn} style={{ textDecoration: "none" }}>
+            <CreditCard size={15} /> ID Card Studio
+          </Link>
           <button type="button" className={styles.secondaryBtn} onClick={loadConnectedData} disabled={loadingMatrix}>
             <RefreshCw size={14} /> Refresh
           </button>
