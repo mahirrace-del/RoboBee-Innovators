@@ -471,7 +471,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             canManage("manage_competitions") ||
             canManage("manage_finance") ||
             canManage("manage_attendance") ||
-            canManage("manage_members")) && (
+            canManage("manage_members") ||
+            canManage("manage_id_cards")) && (
             <>
               {!sidebarCollapsed && (
                 <div className={`${styles.sectionHeading} ${styles.sectionHeadingAdmin}`}>
@@ -490,16 +491,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 </Link>
               )}
               {canManage("manage_members") && (
-                <>
-                  <Link href="/dashboard/members" className={isAct("/dashboard/members")} onClick={closeSidebar}>
-                    <Users size={18} className={styles.navIcon} />
-                    {!sidebarCollapsed && <span className={styles.navLabel}>Manage Members</span>}
-                  </Link>
-                  <Link href="/dashboard/admin/id-cards" className={isAct("/dashboard/admin/id-cards")} onClick={closeSidebar}>
-                    <CreditCard size={18} className={styles.navIcon} />
-                    {!sidebarCollapsed && <span className={styles.navLabel}>Member ID Cards</span>}
-                  </Link>
-                </>
+                <Link href="/dashboard/members" className={isAct("/dashboard/members")} onClick={closeSidebar}>
+                  <Users size={18} className={styles.navIcon} />
+                  {!sidebarCollapsed && <span className={styles.navLabel}>Manage Members</span>}
+                </Link>
+              )}
+              {(canManage("manage_id_cards") || canManage("manage_members")) && (
+                <Link href="/dashboard/admin/id-cards" className={isAct("/dashboard/admin/id-cards")} onClick={closeSidebar}>
+                  <CreditCard size={18} className={styles.navIcon} />
+                  {!sidebarCollapsed && <span className={styles.navLabel}>Member ID Cards</span>}
+                </Link>
               )}
               {canManage("manage_store") && (
                 <Link

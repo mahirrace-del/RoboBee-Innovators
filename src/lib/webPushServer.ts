@@ -9,6 +9,7 @@ import {
   setDoc,
 } from "firebase/firestore";
 import { ensureAgentAdminAuth, getAgentDb } from "@/lib/executiveFirebase";
+import { hasPermission } from "@/lib/permissions";
 
 const FIREBASE_API_KEY =
   process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "AIzaSyBHM3w-jOVtKWcgjFNny5ucCn4pYLfOR_w";
@@ -122,8 +123,7 @@ export async function verifyAdminIdToken(
     }
     if (
       options?.requiredPermission &&
-      Array.isArray(data?.permissions) &&
-      data.permissions.includes(options.requiredPermission)
+      hasPermission(data, options.requiredPermission)
     ) {
       return { uid, email };
     }

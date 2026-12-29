@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
-import { CLASS_LEVEL_OPTIONS, GENDER_OPTIONS } from "@/lib/memberOptions";
+import { BLOOD_GROUP_OPTIONS, CLASS_LEVEL_OPTIONS, GENDER_OPTIONS } from "@/lib/memberOptions";
 import {
   computeProfileDiffs,
   ProfileChangeRequestDoc,
@@ -38,6 +38,7 @@ export default function ProfilePage() {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [gender, setGender] = useState("");
+  const [bloodGroup, setBloodGroup] = useState("");
   const [classLevel, setClassLevel] = useState("");
   const [institution, setInstitution] = useState("");
   const [skills, setSkills] = useState("");
@@ -74,9 +75,10 @@ export default function ProfilePage() {
       uid: user.uid,
       email: currentPortalEmail,
       name: userData?.name || user.displayName || "",
+      bloodGroup: bloodGroup || userData?.bloodGroup || "",
       memberCode,
     });
-  }, [user, userData, currentPortalEmail, memberCode]);
+  }, [user, userData, currentPortalEmail, bloodGroup, memberCode]);
 
   const handleDownloadOwnCard = async (fmt: IdCardPdfFormat) => {
     if (!myCardData) return;
@@ -117,6 +119,7 @@ export default function ProfilePage() {
       setEmail(String(userData.email || user?.email || "").trim().toLowerCase());
       setPhone(userData.phone || "");
       setGender(userData.gender || "");
+      setBloodGroup(String(userData.bloodGroup || "").toUpperCase());
       setClassLevel(userData.classLevel || "");
       setInstitution(userData.institution || userData.department || "");
       setSkills(userData.skills || "");
@@ -190,6 +193,7 @@ export default function ProfilePage() {
           email: normalizedInputEmail,
           phone,
           gender,
+          bloodGroup,
           classLevel,
           institution,
           skills,
@@ -711,6 +715,28 @@ export default function ProfilePage() {
 
             <div>
               <label style={{ display: "block", fontSize: "0.86rem", fontWeight: 700, color: "var(--text-secondary)", marginBottom: "0.4rem" }}>
+                Blood Group
+              </label>
+              <select
+                value={bloodGroup}
+                onChange={(e) => setBloodGroup(e.target.value)}
+                className={styles.input}
+                style={{ appearance: "auto" }}
+              >
+                <option value="">Select blood group</option>
+                {BLOOD_GROUP_OPTIONS.map((bg) => (
+                  <option key={bg} value={bg}>
+                    {bg}
+                  </option>
+                ))}
+                {bloodGroup && !(BLOOD_GROUP_OPTIONS as readonly string[]).includes(bloodGroup) && (
+                  <option value={bloodGroup}>{bloodGroup}</option>
+                )}
+              </select>
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: "0.86rem", fontWeight: 700, color: "var(--text-secondary)", marginBottom: "0.4rem" }}>
                 Class / Academic Level
               </label>
               <select
@@ -1008,7 +1034,7 @@ export default function ProfilePage() {
               >
                 <FileText size={14} /> Clean CR80 PDF
               </button>
-              {(role === "admin" || canManage("manage_members")) && user && (
+              {(role === "admin" || canManage("manage_id_cards") || canManage("manage_members")) && user && (
                 <Link
                   href={`/dashboard/admin/id-cards?uid=${encodeURIComponent(user.uid)}`}
                   style={{

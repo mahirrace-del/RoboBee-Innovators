@@ -7,6 +7,7 @@ export interface MemberIdCardSavedOverrides {
   discipline?: string;
   validFrom?: string;
   credentialCode?: string;
+  bloodGroup?: string;
   division?: string;
   authorization?: string;
   phone?: string;
@@ -28,6 +29,7 @@ export interface MemberIdCardData {
   discipline: string;
   validFrom: string;
   credentialCode: string;
+  bloodGroup: string;
   division: string;
   authorization: string;
   phone: string;
@@ -156,6 +158,7 @@ export function deriveMemberIdCardData(userDoc: Record<string, unknown>): Member
     discipline: String(saved.discipline || defaultDiscipline).trim(),
     validFrom,
     credentialCode,
+    bloodGroup: String(saved.bloodGroup ?? userDoc.bloodGroup ?? "").trim().toUpperCase(),
     division: String(saved.division || defaultDivision).trim(),
     authorization: String(saved.authorization || defaultAuthorization).trim(),
     phone: formatBdPhoneForCard(saved.phone || userDoc.phone),
@@ -188,7 +191,7 @@ export function buildMemberVCardString(card: MemberIdCardData): string {
   if (card.email) lines.push(`EMAIL:${card.email}`);
   lines.push("URL:https://robobeeinnovators.com");
   lines.push(`ADR;TYPE=WORK:;;${card.address};;;;`);
-  lines.push(`NOTE:Member ID ${card.memberId} | Valid From ${card.validFrom}`);
+  lines.push(`NOTE:Member ID ${card.memberId} | Valid From ${card.validFrom}${card.bloodGroup ? ` | Blood Group ${card.bloodGroup}` : ""}`);
   lines.push("END:VCARD");
   return lines.join("\r\n") + "\r\n";
 }

@@ -965,10 +965,13 @@ function renderBackArtwork(
   ctx.font = '700 31px "JetBrains Mono", monospace';
   drawTrackedText(ctx, card.credentialCode, col2X, row1Y + 34, 0.9);
 
+  const col2SubX = 620;
+
   ctx.fillStyle = "#5E6A75";
   ctx.font = '700 14px "JetBrains Mono", monospace';
   drawTrackedText(ctx, "AUTHORIZATION", col1X, row2Y, 1.6);
-  drawTrackedText(ctx, "VALID FROM", col2X, row2Y, 1.6);
+  drawTrackedText(ctx, "VALID FROM", col2X, row2Y, 1.4);
+  drawTrackedText(ctx, "BLOOD GROUP", col2SubX, row2Y, 1.2);
 
   ctx.fillStyle = "#12171C";
   const authSize = fitFontSize(ctx, card.authorization, 700, "TT Norms Pro", 21, 16, 372, 0);
@@ -976,8 +979,21 @@ function renderBackArtwork(
   ctx.fillText(card.authorization, col1X, row2Y + 29);
 
   ctx.fillStyle = "#0D7383";
-  ctx.font = '700 23px "JetBrains Mono", monospace';
-  drawTrackedText(ctx, card.validFrom, col2X, row2Y + 31, 0.6);
+  const validSize = fitFontSize(ctx, card.validFrom, 700, "JetBrains Mono", 23, 16, 148, 0.025);
+  ctx.font = `700 ${validSize}px "JetBrains Mono", monospace`;
+  drawTrackedText(ctx, card.validFrom, col2X, row2Y + 31, validSize * 0.025);
+
+  const bgValue = (card.bloodGroup || "").trim().toUpperCase();
+  if (bgValue) {
+    const bgFontSize = fitFontSize(ctx, bgValue, 700, "JetBrains Mono", 23, 16, 148, 0.03);
+    ctx.fillStyle = "#12171C";
+    ctx.font = `700 ${bgFontSize}px "JetBrains Mono", monospace`;
+    drawTrackedText(ctx, bgValue, col2SubX, row2Y + 31, bgFontSize * 0.03);
+  } else {
+    ctx.fillStyle = "#8A96A2";
+    ctx.font = '700 22px "JetBrains Mono", monospace';
+    ctx.fillText("—", col2SubX, row2Y + 31);
+  }
 
   // Contact Badges & Smart vCard QR (y = 668..892)
   // Row 1: Phone

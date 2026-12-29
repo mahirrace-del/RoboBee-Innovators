@@ -689,6 +689,12 @@ export function MemberCommandDrawer({
                     {member.joinedAt ? new Date(member.joinedAt).toLocaleDateString() : "—"}
                   </div>
                 </div>
+                <div>
+                  <div className={styles.label}>Blood Group</div>
+                  <div style={{ fontFamily: "var(--font-mono)", fontWeight: 700, color: member.bloodGroup || member.idCard?.bloodGroup ? "#b91c1c" : undefined }}>
+                    {member.bloodGroup || member.idCard?.bloodGroup || "—"}
+                  </div>
+                </div>
               </div>
               {member.skills && (
                 <div style={{ marginTop: "0.85rem", fontSize: "0.85rem" }}>
@@ -722,7 +728,7 @@ export function MemberCommandDrawer({
                   <KeyRound size={14} /> Reset Password
                 </button>
               )}
-              {(callerRole === "admin" || canManage("manage_members")) && (
+              {(callerRole === "admin" || canManage("manage_id_cards") || canManage("manage_members")) && (
                 <Link
                   href={`/dashboard/admin/id-cards?uid=${encodeURIComponent(memberUid)}`}
                   className={styles.primaryBtn}
@@ -1086,7 +1092,7 @@ export function MemberCommandDrawer({
                   >
                     <Bell size={13} /> In-App Remind
                   </button>
-                  {(callerRole === "admin" || canManage("manage_members")) && (
+                  {(callerRole === "admin" || canManage("manage_id_cards") || canManage("manage_members")) && (
                 <Link
                   href={`/dashboard/admin/id-cards?uid=${encodeURIComponent(memberUid)}`}
                   className={styles.primaryBtn}

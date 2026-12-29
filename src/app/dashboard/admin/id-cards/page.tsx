@@ -1,12 +1,11 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { collection, onSnapshot } from "firebase/firestore";
-import { db } from "@/lib/firebase";
 import { useAuth } from "@/context/AuthContext";
 import { treasuryFetch } from "@/lib/treasuryClient";
+import { BLOOD_GROUP_OPTIONS } from "@/lib/memberOptions";
 import {
   buildCredentialCode,
   deriveMemberIdCardData,
@@ -30,6 +29,7 @@ import {
   Image as ImageIcon,
   Layers,
   Printer,
+  RefreshCw,
   RotateCcw,
   Save,
   Search,
@@ -49,6 +49,7 @@ type FsMemberDoc = Record<string, unknown> & {
   phone?: string;
   classLevel?: string;
   institution?: string;
+  bloodGroup?: string;
   idCard?: Record<string, unknown>;
 };
 
@@ -58,11 +59,13 @@ function getErrorMessage(err: unknown, fallback: string): string {
 
 function MemberIdStudioInner() {
   const { role, canManage, user: currentUser } = useAuth();
-  const canAccess = role === "admin" || canManage("manage_members");
+  const canManageAllMembers = role === "admin" || canManage("manage_members");
+  const canAccess = canManageAllMembers || canManage("manage_id_cards");
   const searchParams = useSearchParams();
   const initialUidParam = searchParams.get("uid") || "";
 
   const [fsUsers, setFsUsers] = useState<FsMemberDoc[]>([]);
+  const [loadingMembers, setLoadingMembers] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedUid, setSelectedUid] = useState(initialUidParam);
   const [selectedForBatch, setSelectedForBatch] = useState<Set<string>>(new Set());
@@ -83,32 +86,40 @@ function MemberIdStudioInner() {
     setTimeout(() => setToast(""), 3800);
   };
 
+  const loadMembers = useCallback(async () => {
+    setLoadingMembers(true);
+    setError("");
+    try {
+      const res = await treasuryFetch<{ ok: boolean; members: FsMemberDoc[] }>(
+        "/api/members/id-cards"
+      );
+      if (Array.isArray(res.members)) {
+        setFsUsers(res.members);
+      }
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Failed to load members directory."));
+    } finally {
+      setLoadingMembers(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!canAccess) return;
-    const unsub = onSnapshot(
-      collection(db, "users"),
-      (snap) => {
-        const docs: FsMemberDoc[] = snap.docs
-          .map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id, uid: d.id }))
-          .filter(
-            (u: FsMemberDoc) =>
-              u.role !== "pending" &&
-              u.role !== "declined" &&
-              String(u.email || "").toLowerCase() !== "robobee.agent@robobeeinnovators.org"
-          );
-
-        docs.sort((a, b) => {
-          if (a.role === "admin" && b.role !== "admin") return -1;
-          if (a.role !== "admin" && b.role === "admin") return 1;
-          return String(a.name || a.email || "").localeCompare(String(b.name || b.email || ""));
-        });
-        setFsUsers(docs);
-      },
-      (err) => {
-        setError(getErrorMessage(err, "Failed to load members directory."));
-      }
-    );
-    return () => unsub();
+    let cancelled = false;
+    treasuryFetch<{ ok: boolean; members: FsMemberDoc[] }>("/api/members/id-cards")
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.members)) {
+          setFsUsers(res.members);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(getErrorMessage(err, "Failed to load members directory."));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [canAccess]);
 
   const activeUserDoc = useMemo(() => {
@@ -194,7 +205,7 @@ function MemberIdStudioInner() {
     setSaving(true);
     setError("");
     try {
-      await treasuryFetch<{ ok: boolean; card: MemberIdCardData }>(
+      const savedRes = await treasuryFetch<{ ok: boolean; card: MemberIdCardData }>(
         `/api/members/${encodeURIComponent(draft.uid)}/id-card`,
         {
           method: "POST",
@@ -205,6 +216,7 @@ function MemberIdStudioInner() {
             discipline: draft.discipline,
             validFrom: draft.validFrom,
             credentialCode: draft.credentialCode,
+            bloodGroup: draft.bloodGroup,
             division: draft.division,
             authorization: draft.authorization,
             phone: draft.phone,
@@ -218,8 +230,38 @@ function MemberIdStudioInner() {
           }),
         }
       );
+      const savedCard = savedRes.card || draft;
+      setFsUsers((prev) =>
+        prev.map((u) =>
+          u.uid === draft.uid
+            ? {
+                ...u,
+                bloodGroup: savedCard.bloodGroup,
+                idCard: {
+                  ...(u.idCard || {}),
+                  memberId: savedCard.memberId,
+                  name: savedCard.name,
+                  role: savedCard.role,
+                  discipline: savedCard.discipline,
+                  validFrom: savedCard.validFrom,
+                  credentialCode: savedCard.credentialCode,
+                  bloodGroup: savedCard.bloodGroup,
+                  division: savedCard.division,
+                  authorization: savedCard.authorization,
+                  phone: savedCard.phone,
+                  email: savedCard.email,
+                  address: savedCard.address,
+                  badgeTag: savedCard.badgeTag,
+                  photoDataUrl: savedCard.photoDataUrl,
+                  photoZoom: savedCard.photoZoom,
+                  photoOffsetY: savedCard.photoOffsetY,
+                },
+              }
+            : u
+        )
+      );
       setDraftState(null);
-      flashToast(`Saved ID card customizations for ${draft.name} (${draft.memberId})!`);
+      flashToast(`Saved ID card customizations for ${savedCard.name} (${savedCard.memberId})!`);
     } catch (err: unknown) {
       setError(getErrorMessage(err, "Could not save member ID card settings."));
     } finally {
@@ -315,7 +357,7 @@ function MemberIdStudioInner() {
         <div>
           <div style={{ marginBottom: "0.4rem" }}>
             <Link
-              href="/dashboard/members"
+              href={canManageAllMembers ? "/dashboard/members" : "/dashboard"}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -325,16 +367,24 @@ function MemberIdStudioInner() {
                 color: "#6f665e",
               }}
             >
-              <ArrowLeft size={14} /> Back to Members &amp; Access
+              <ArrowLeft size={14} /> {canManageAllMembers ? "Back to Members & Access" : "Back to Central Hub"}
             </Link>
           </div>
           <h1 className={styles.title}>Member ID Card Studio</h1>
           <p className={styles.subtitle}>
-            Auto-fills member profiles, customizes photos &amp; Start Year (Valid From), updates Smart vCard QR + Code-128 barcodes, and exports print-ready CR80 PDFs.
+            Auto-fills member profiles, customizes photos, Blood Group &amp; Start Year (Valid From), updates Smart vCard QR + Code-128 barcodes, and exports print-ready CR80 PDFs.
           </p>
         </div>
 
         <div className={styles.headerActions}>
+          <button
+            type="button"
+            className={styles.secondaryBtn}
+            disabled={loadingMembers}
+            onClick={loadMembers}
+          >
+            <RefreshCw size={14} /> {loadingMembers ? "Refreshing…" : "Refresh"}
+          </button>
           {selectedForBatch.size > 0 && (
             <button
               type="button"
@@ -492,6 +542,9 @@ function MemberIdStudioInner() {
                         {cardInfo.memberId}
                       </span>
                       <span>· From {cardInfo.validFrom}</span>
+                      {cardInfo.bloodGroup && (
+                        <span style={{ color: "#b91c1c", fontWeight: 700 }}>· {cardInfo.bloodGroup}</span>
+                      )}
                       {cardInfo.photoDataUrl && (
                         <span style={{ color: "#15803d", fontWeight: 700 }}>· Photo ✓</span>
                       )}
@@ -795,6 +848,25 @@ function MemberIdStudioInner() {
 
               <div className={styles.fieldGrid2}>
                 <div>
+                  <label className={styles.label}>Blood Group</label>
+                  <select
+                    className={styles.select}
+                    value={draft.bloodGroup}
+                    onChange={(e) => updateField("bloodGroup", e.target.value)}
+                  >
+                    <option value="">Not Set</option>
+                    {BLOOD_GROUP_OPTIONS.map((bg) => (
+                      <option key={bg} value={bg}>
+                        {bg}
+                      </option>
+                    ))}
+                    {draft.bloodGroup &&
+                      !(BLOOD_GROUP_OPTIONS as readonly string[]).includes(draft.bloodGroup) && (
+                        <option value={draft.bloodGroup}>{draft.bloodGroup}</option>
+                      )}
+                  </select>
+                </div>
+                <div>
                   <label className={styles.label}>Credential Code</label>
                   <input
                     type="text"
@@ -803,15 +875,16 @@ function MemberIdStudioInner() {
                     onChange={(e) => updateField("credentialCode", e.target.value)}
                   />
                 </div>
-                <div>
-                  <label className={styles.label}>Division</label>
-                  <input
-                    type="text"
-                    className={styles.input}
-                    value={draft.division}
-                    onChange={(e) => updateField("division", e.target.value)}
-                  />
-                </div>
+              </div>
+
+              <div>
+                <label className={styles.label}>Division</label>
+                <input
+                  type="text"
+                  className={styles.input}
+                  value={draft.division}
+                  onChange={(e) => updateField("division", e.target.value)}
+                />
               </div>
 
               <div className={styles.fieldGrid2}>

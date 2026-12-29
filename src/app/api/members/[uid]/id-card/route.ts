@@ -20,7 +20,7 @@ export async function GET(
     const { uid } = await context.params;
 
     if (caller.uid !== uid) {
-      await requireAdminOrPerm(req, ["manage_members", "manage_finance"]);
+      await requireAdminOrPerm(req, ["manage_id_cards", "manage_members", "manage_finance"]);
     }
 
     await ensureAgentAdminAuth();
@@ -48,7 +48,7 @@ export async function POST(
   context: { params: Promise<{ uid: string }> }
 ) {
   try {
-    const caller = await requireAdminOrPerm(req, ["manage_members"]);
+    const caller = await requireAdminOrPerm(req, ["manage_id_cards", "manage_members"]);
     const { uid } = await context.params;
     const body = await req.json();
 
@@ -97,6 +97,10 @@ export async function POST(
       discipline: cleanStr(body.discipline, prevSaved.discipline || ""),
       validFrom: cleanStr(body.validFrom, prevSaved.validFrom || ""),
       credentialCode: cleanStr(body.credentialCode, prevSaved.credentialCode || ""),
+      bloodGroup:
+        typeof body.bloodGroup === "string"
+          ? body.bloodGroup.trim().toUpperCase().slice(0, 10)
+          : prevSaved.bloodGroup || "",
       division: cleanStr(body.division, prevSaved.division || ""),
       authorization: cleanStr(body.authorization, prevSaved.authorization || ""),
       phone: cleanStr(body.phone, prevSaved.phone || ""),
@@ -124,16 +128,22 @@ export async function POST(
       updatedBy: caller.email,
     };
 
-    await setDoc(
-      userRef,
-      {
-        idCard: overrides,
-        updatedAt: overrides.updatedAt,
-      },
-      { merge: true }
-    );
+    const patch: Record<string, unknown> = {
+      idCard: overrides,
+      updatedAt: overrides.updatedAt,
+    };
+    if (typeof body.bloodGroup === "string") {
+      patch.bloodGroup = overrides.bloodGroup || "";
+    }
 
-    const updatedDoc: Record<string, unknown> = { uid, ...existing, idCard: overrides };
+    await setDoc(userRef, patch, { merge: true });
+
+    const updatedDoc: Record<string, unknown> = {
+      uid,
+      ...existing,
+      ...(typeof body.bloodGroup === "string" ? { bloodGroup: overrides.bloodGroup || "" } : {}),
+      idCard: overrides,
+    };
     return NextResponse.json({
       ok: true,
       card: deriveMemberIdCardData(updatedDoc),

@@ -4,6 +4,7 @@ export const EDITABLE_PROFILE_FIELDS = [
   "email",
   "phone",
   "gender",
+  "bloodGroup",
   "classLevel",
   "institution",
   "skills",
@@ -28,6 +29,7 @@ export interface ProfileChangeValues {
   email: string;
   phone: string;
   gender: string;
+  bloodGroup: string;
   classLevel: string;
   institution: string;
   skills: string;
@@ -70,6 +72,7 @@ export const PROFILE_FIELD_LABELS: Record<EditableProfileField, string> = {
   email: "Login Email Address",
   phone: "Phone Number",
   gender: "Gender",
+  bloodGroup: "Blood Group",
   classLevel: "Class / Academic Level",
   institution: "School / Institution",
   skills: "Skills & Interests",
@@ -89,6 +92,7 @@ export function normalizeProfileValues(
     email: String(obj.email ?? "").trim().toLowerCase(),
     phone: String(obj.phone ?? "").trim(),
     gender: String(obj.gender ?? "").trim(),
+    bloodGroup: String(obj.bloodGroup ?? "").trim().toUpperCase(),
     classLevel: String(obj.classLevel ?? "").trim(),
     institution: String(obj.institution ?? "").trim(),
     skills: String(obj.skills ?? "").trim(),

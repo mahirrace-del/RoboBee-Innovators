@@ -25,3 +25,14 @@ export const CLASS_LEVEL_OPTIONS = [
   "University",
   "Other",
 ] as const;
+
+export const BLOOD_GROUP_OPTIONS = [
+  "A+",
+  "A-",
+  "B+",
+  "B-",
+  "AB+",
+  "AB-",
+  "O+",
+  "O-",
+] as const;

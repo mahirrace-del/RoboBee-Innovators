@@ -5,7 +5,8 @@ export type PermissionKey =
   | "manage_finance"
   | "manage_attendance"
   | "manage_members"
-  | "manage_curriculum";
+  | "manage_curriculum"
+  | "manage_id_cards";
 
 export interface PermissionDefinition {
   key: PermissionKey;
@@ -48,6 +49,11 @@ export const PERMISSION_LIST: PermissionDefinition[] = [
     key: "manage_members",
     label: "Member Management",
     description: "Assign roles, approve recruits, and manage member profiles."
+  },
+  {
+    key: "manage_id_cards",
+    label: "ID Card Studio & Prints",
+    description: "Upload member portraits, customize ID card details (including blood group & validity), and download print-ready single or batch PDFs."
   }
 ];
 
@@ -96,6 +102,12 @@ export const ROLE_PRESETS: RolePreset[] = [
     permissions: ["manage_finance"]
   },
   {
+    id: "id_card_manager",
+    name: "ID Card Manager",
+    description: "Upload member photos, edit ID card details, and export print-ready CR80 ID cards.",
+    permissions: ["manage_id_cards"]
+  },
+  {
     id: "admin",
     name: "Full Administrator",
     description: "Unrestricted access to all club systems and controls.",
@@ -106,7 +118,8 @@ export const ROLE_PRESETS: RolePreset[] = [
       "manage_competitions",
       "manage_finance",
       "manage_attendance",
-      "manage_members"
+      "manage_members",
+      "manage_id_cards"
     ]
   },
   {
@@ -184,6 +197,9 @@ export function getUserRoleBadge(userData: any): { label: string; color: string;
     }
     if (userData.permissions.includes("manage_achievements") && userData.permissions.length === 1) {
       return { label: "Content Manager", color: "#f59e0b", background: "rgba(245, 158, 11, 0.15)" };
+    }
+    if (userData.permissions.includes("manage_id_cards") && userData.permissions.length === 1) {
+      return { label: "ID Card Manager", color: "#0D7383", background: "rgba(13, 115, 131, 0.14)" };
     }
     return { label: `Staff (${userData.permissions.length})`, color: "#a855f7", background: "rgba(168, 85, 247, 0.15)" };
   }
