@@ -2,7 +2,7 @@ import type { CustomCompetitionField } from "@/lib/competitionFormFields";
 
 export type CompetitionMode = "delegation" | "hosted";
 export type CompetitionVisibility = "public_and_members" | "members_only";
-export type CompetitionStatus = "Upcoming" | "Ongoing" | "Completed";
+export type CompetitionStatus = "Coming Soon" | "Upcoming" | "Ongoing" | "Completed";
 export type TeamFormat = "individual" | "team";
 
 export interface CompetitionSegment {
@@ -38,6 +38,7 @@ export interface CompetitionRecord {
   rulebookUrl?: string;
   paymentInstructions?: string;
   description?: string;
+  teaserNote?: string;
   fee?: number;
   maxParticipants?: number;
   segments?: CompetitionSegment[];
@@ -323,11 +324,16 @@ export function formatTeamSize(seg: Partial<CompetitionSegment> | null | undefin
   return `Team ${min}–${max}`;
 }
 
+export function isPreLaunchCompetition(status?: string | null): boolean {
+  return status === "Coming Soon";
+}
+
 export function getRegistrationDeadlineMeta(
   deadline?: string | null,
   status?: string | null
 ): { label: string; expired: boolean; urgent: boolean } | null {
   if (!deadline) return null;
+  if (status === "Coming Soon") return null;
   if (status === "Completed") return { label: "Closed", expired: true, urgent: false };
   const dateStr = deadline.slice(0, 10);
   const target = new Date(`${dateStr}T23:59:59+06:00`);

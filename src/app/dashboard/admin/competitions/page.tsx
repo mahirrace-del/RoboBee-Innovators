@@ -26,6 +26,7 @@ import {
   type CompetitionLedgerSummary,
   type CompetitionRecord,
   type CompetitionSegment,
+  type CompetitionStatus,
 } from "@/lib/competitionTypes";
 import {
   getCompetitionCustomFields,
@@ -77,6 +78,7 @@ export default function AdminCompetitionsPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [studioOpen, setStudioOpen] = useState(false);
+  const [studioDefaultStatus, setStudioDefaultStatus] = useState<CompetitionStatus>("Upcoming");
   const [editingComp, setEditingComp] = useState<CompetitionRecord | null>(null);
   const [financeComp, setFinanceComp] = useState<{ id: string; title: string } | null>(null);
   const [receiptView, setReceiptView] = useState<{ url: string; title?: string } | null>(null);
@@ -286,7 +288,8 @@ export default function AdminCompetitionsPage() {
 
   const activePools = Object.values(ledgerSummaries).filter((s) => s.status === "active");
   const isolatedCashTotal = activePools.reduce((s, p) => s + p.netBalanceBdt, 0);
-  const activeEventsCount = competitions.filter((c) => c.status !== "Completed").length;
+  const liveEventsCount = competitions.filter((c) => c.status === "Upcoming" || c.status === "Ongoing").length;
+  const comingSoonCount = competitions.filter((c) => c.status === "Coming Soon").length;
   const totalParticipants = memberParticipants.filter((m) => m.status !== "rejected").length + publicRegistrations.filter((r) => r.status !== "rejected").length;
 
   return (
@@ -298,15 +301,27 @@ export default function AdminCompetitionsPage() {
             <h1 className={styles.title}>Competition Studio</h1>
           </div>
           <p className={styles.subtitle}>
-            Launch events with transparent Reg + Parts breakdowns, manage isolated event pools, and settle net surplus to Main Lab Treasury.
+            Pre-launch Coming Soon teasers or launch live events with transparent Reg + Parts breakdowns and isolated event pools.
           </p>
         </div>
         <div className={styles.headerActions}>
           <button
             type="button"
+            className={styles.goldBtn}
+            onClick={() => {
+              setEditingComp(null);
+              setStudioDefaultStatus("Coming Soon");
+              setStudioOpen(true);
+            }}
+          >
+            <Clock size={16} /> Pre-Launch (Coming Soon)
+          </button>
+          <button
+            type="button"
             className={styles.primaryBtn}
             onClick={() => {
               setEditingComp(null);
+              setStudioDefaultStatus("Upcoming");
               setStudioOpen(true);
             }}
           >
@@ -323,7 +338,7 @@ export default function AdminCompetitionsPage() {
         <div className={styles.kpiCard} style={{ borderLeft: "4px solid #84243a" }}>
           <span className={styles.kpiLabel}>Competitions</span>
           <span className={styles.kpiValue}>{competitions.length}</span>
-          <span className={styles.kpiMeta}>{activeEventsCount} active / upcoming</span>
+          <span className={styles.kpiMeta}>{liveEventsCount} live &middot; {comingSoonCount} coming soon</span>
         </div>
         <div className={styles.kpiCard} style={{ borderLeft: "4px solid #065f46" }}>
           <span className={styles.kpiLabel}>Total Entrants</span>
@@ -379,7 +394,7 @@ export default function AdminCompetitionsPage() {
                       {comp.visibility === "members_only" ? <><Lock size={11} /> Members Only</> : <><Globe size={11} /> Public &amp; Members</>}
                     </span>
                     <span className={`${styles.badge} ${comp.status === "Ongoing" ? styles.badgeGreen : comp.status === "Completed" ? styles.badgeRed : styles.badgeGold}`}>
-                      {comp.status}
+                      {comp.status === "Coming Soon" ? <><Clock size={11} /> Coming Soon (Pre-Launch)</> : comp.status}
                     </span>
                     {deadlineMeta && (
                       <span className={`${styles.badge} ${deadlineMeta.expired ? styles.badgeGray : deadlineMeta.urgent ? styles.badgeRed : styles.badgeBlue}`}>
@@ -390,6 +405,15 @@ export default function AdminCompetitionsPage() {
                 </div>
 
                 <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+                  {comp.status === "Coming Soon" && (
+                    <button
+                      type="button"
+                      className={styles.successBtn}
+                      onClick={() => handleStatusChange(comp.id, "Upcoming")}
+                    >
+                      <Globe size={14} /> Go Live (Open Reg)
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={styles.goldBtn}
@@ -448,6 +472,7 @@ export default function AdminCompetitionsPage() {
                     value={comp.status}
                     onChange={(e) => handleStatusChange(comp.id, e.target.value)}
                   >
+                    <option value="Coming Soon">Coming Soon (Pre-Launch)</option>
                     <option value="Upcoming">Upcoming</option>
                     <option value="Ongoing">Ongoing</option>
                     <option value="Completed">Completed</option>
@@ -731,6 +756,7 @@ export default function AdminCompetitionsPage() {
       <CompetitionStudioDrawer
         open={studioOpen}
         editingComp={editingComp}
+        defaultStatus={studioDefaultStatus}
         onClose={() => {
           setStudioOpen(false);
           setEditingComp(null);

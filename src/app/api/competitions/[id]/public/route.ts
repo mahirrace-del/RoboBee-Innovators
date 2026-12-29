@@ -65,6 +65,21 @@ export async function GET(
       );
     }
 
+    if (raw.status === "Coming Soon") {
+      return NextResponse.json({
+        ok: true,
+        competition: {
+          id: compSnap.id,
+          name: typeof raw.name === "string" ? raw.name : "Upcoming Competition",
+          mode: raw.mode === "hosted" ? "hosted" : "delegation",
+          visibility: raw.visibility || "public_and_members",
+          status: "Coming Soon",
+          teaserNote: typeof raw.teaserNote === "string" ? raw.teaserNote : "",
+        },
+        slotCounts: {},
+      });
+    }
+
     const [memSnap, pubSnap] = await Promise.all([
       getDocs(query(collection(db, "competition_participants"), where("competitionId", "==", compId))),
       getDocs(query(collection(db, "public_competition_registrations"), where("competitionId", "==", compId))),

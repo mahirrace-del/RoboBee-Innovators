@@ -60,6 +60,12 @@ export async function POST(req: NextRequest) {
         { status: 403 }
       );
     }
+    if (compData.status === "Coming Soon") {
+      return NextResponse.json(
+        { ok: false, error: "This competition is coming soon. Registration has not opened yet." },
+        { status: 409 }
+      );
+    }
     if (compData.status === "Completed") {
       return NextResponse.json(
         { ok: false, error: "Registration is closed for this completed event." },

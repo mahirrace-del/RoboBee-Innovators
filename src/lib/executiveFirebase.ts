@@ -178,6 +178,8 @@ export interface LaunchCompetitionInput {
   date: string;
   location: string;
   description: string;
+  teaserNote?: string;
+  status?: "Coming Soon" | "Upcoming" | "Ongoing" | "Completed";
   visibility?: "public_and_members" | "members_only";
   purseBdt?: number;
   fee?: number;
@@ -220,7 +222,8 @@ export async function opLaunchCompetition(input: LaunchCompetitionInput) {
     segments: segments,
     fee: minFee,
     maxParticipants: totalCapacity,
-    status: "Upcoming",
+    status: input.status || "Upcoming",
+    ...(input.teaserNote ? { teaserNote: input.teaserNote.trim() } : {}),
     createdAt: serverTimestamp(),
     createdBy: "RoboBee AI Autonomous Operator",
   };

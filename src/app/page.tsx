@@ -129,6 +129,9 @@ export default function Home() {
           const activePublic = publicAll.filter((c) => c.status !== "Completed");
           const chosen = activePublic.length > 0 ? activePublic : publicAll.slice(0, 4);
           chosen.sort((a, b) => {
+            const rank = (s?: string) => (s === "Completed" ? 2 : s === "Coming Soon" ? 1 : 0);
+            const diff = rank(a.status) - rank(b.status);
+            if (diff !== 0) return diff;
             const timeA = a.date ? new Date(a.date).getTime() : 0;
             const timeB = b.date ? new Date(b.date).getTime() : 0;
             return timeB - timeA;
@@ -219,6 +222,7 @@ export default function Home() {
   const coreMembers = leaders.filter((member) => !isTeamLeader(member));
 
   const handleOpenRegistration = (comp: CompetitionCardItem) => {
+    if (comp.status === "Coming Soon") return;
     setSelectedComp(comp);
     const firstSegId = comp.segments && comp.segments.length > 0 ? comp.segments[0].id : "default";
     setSelectedSegmentId(firstSegId);

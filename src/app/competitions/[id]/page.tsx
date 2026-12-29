@@ -14,6 +14,7 @@ import {
   formatCostLine,
   formatTeamSize,
   getRegistrationDeadlineMeta,
+  isPreLaunchCompetition,
   normalizeSegmentCost,
   type CompetitionRecord,
   type CompetitionSegment,
@@ -189,6 +190,56 @@ export default function PublicCompetitionDetailPage() {
               Browse All Competitions
             </Link>
           </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (isPreLaunchCompetition(comp.status)) {
+    return (
+      <div className={styles.page}>
+        {renderHeader()}
+        <main className={styles.container}>
+          <section className={styles.hero} style={{ alignItems: "center", textAlign: "center", padding: "2.6rem 1.8rem" }}>
+            <div className={styles.badgeRow} style={{ justifyContent: "center" }}>
+              <span className={`${styles.badge} ${comp.mode === "hosted" ? styles.badgeBlue : styles.badgeMaroon}`}>
+                <Trophy size={11} /> {comp.mode === "hosted" ? "RoboBee Hosted Tournament" : "Delegation Squad"}
+              </span>
+              <span className={`${styles.badge} ${styles.badgeGold}`}>Upcoming</span>
+              <span className={`${styles.badge} ${styles.badgeGold}`}>
+                <Clock size={11} /> Coming Soon
+              </span>
+            </div>
+
+            <h1 className={styles.heroTitle}>{comp.name}</h1>
+
+            <div className={styles.stateCard} style={{ maxWidth: 560, width: "100%", marginTop: "0.75rem", background: "#fcf8ef", border: "1px dashed #d6b676", boxShadow: "none" }}>
+              <Lock size={34} color="#9c6f18" />
+              <h2 style={{ margin: 0, fontSize: "1.25rem", color: "#27211d" }}>
+                Details &amp; Registration Coming Soon
+              </h2>
+              <p style={{ color: "#5c534b", maxWidth: 470, margin: 0, lineHeight: 1.6 }}>
+                {comp.teaserNote?.trim() ||
+                  "We are preparing the official details, categories, rules, and registration slots for this upcoming competition. Registration is currently closed and will open once officially announced."}
+              </p>
+              <span className={`${styles.badge} ${styles.badgeGray}`} style={{ padding: "0.35rem 0.85rem" }}>
+                <Lock size={11} /> Registration Turned Off &middot; Coming Soon
+              </span>
+              <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap", justifyContent: "center", marginTop: "0.5rem" }}>
+                <Link href="/#competitions" className={styles.primaryBtn}>
+                  Back to All Competitions
+                </Link>
+                <a
+                  href={`https://wa.me/8801902821018?text=${encodeURIComponent(`Assalamu Alaikum! I would like to ask about the upcoming competition: ${comp.name}.`)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={styles.secondaryBtn}
+                >
+                  <Phone size={14} /> Contact RoboBee on WhatsApp
+                </a>
+              </div>
+            </div>
+          </section>
         </main>
       </div>
     );

@@ -1,11 +1,12 @@
 import Link from "next/link";
-import { CalendarDays, MapPin, Trophy, ArrowRight, Award, Clock, BookOpen, Building2, Users } from "lucide-react";
+import { CalendarDays, MapPin, Trophy, ArrowRight, Award, Clock, BookOpen, Building2, Users, Lock } from "lucide-react";
 import styles from "./public-cards.module.css";
 import type { CustomCompetitionField } from "@/lib/competitionFormFields";
 import {
   formatCostLine,
   formatTeamSize,
   getRegistrationDeadlineMeta,
+  isPreLaunchCompetition,
   normalizeSegmentCost,
 } from "@/lib/competitionTypes";
 
@@ -39,6 +40,7 @@ export interface CompetitionCardItem {
   rulebookUrl?: string;
   paymentInstructions?: string;
   description?: string;
+  teaserNote?: string;
   segments?: Segment[];
   fee?: number;
   maxParticipants?: number;
@@ -58,6 +60,7 @@ export function CompetitionCard({ comp }: CompetitionCardProps) {
     ? comp.segments
     : [{ id: "default", name: comp.name || "General Contest", fee: comp.fee || 0, maxParticipants: comp.maxParticipants || 30 }];
 
+  const isComingSoon = isPreLaunchCompetition(comp.status);
   const isCompleted = comp.status === "Completed";
   const deadlineMeta = getRegistrationDeadlineMeta(comp.registrationDeadline, comp.status);
   const modeLabel = isCompleted
@@ -65,6 +68,75 @@ export function CompetitionCard({ comp }: CompetitionCardProps) {
     : comp.mode === "hosted"
       ? "RoboBee Hosted Tournament"
       : "Delegation Squad";
+
+  if (isComingSoon) {
+    return (
+      <article className={styles.competitionCard}>
+        <div className={styles.competitionTop}>
+          <div style={{ minWidth: 0 }}>
+            <div className={styles.eyebrow} style={{ color: "#865d10" }}>
+              <Clock size={14} /> Upcoming &middot; Coming Soon
+            </div>
+            <h3>{comp.name}</h3>
+          </div>
+          <div className={styles.competitionIcon}><Clock size={21} /></div>
+        </div>
+
+        <div
+          style={{
+            margin: "20px 0",
+            padding: "18px 18px",
+            borderRadius: "14px",
+            border: "1px dashed #d6b676",
+            background: "#fcf8ef",
+            display: "flex",
+            flexDirection: "column",
+            gap: "8px",
+          }}
+        >
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              width: "fit-content",
+              padding: "4px 10px",
+              borderRadius: "999px",
+              background: "#fef3d6",
+              border: "1px solid #ebd29b",
+              color: "#78530b",
+              fontSize: "0.71rem",
+              fontWeight: 800,
+              letterSpacing: "0.06em",
+              textTransform: "uppercase",
+            }}
+          >
+            <Clock size={12} /> Upcoming &middot; Coming Soon
+          </span>
+          <p style={{ margin: 0, color: "#5c534b", fontSize: "0.9rem", lineHeight: 1.6 }}>
+            {comp.teaserNote?.trim() ||
+              "Official details, categories, schedule, and registration will be announced soon. Stay tuned!"}
+          </p>
+        </div>
+
+        <div style={{ marginTop: "auto" }}>
+          <Link
+            href={`/competitions/${comp.id}`}
+            className={styles.registerButton}
+            style={{
+              width: "100%",
+              background: "#f3eee5",
+              color: "#6b5d4d",
+              border: "1px solid #ddd2c1",
+            }}
+          >
+            <Lock size={15} />
+            <span>Coming Soon &mdash; Registration Not Open Yet</span>
+          </Link>
+        </div>
+      </article>
+    );
+  }
 
   return (
     <article className={styles.competitionCard}>

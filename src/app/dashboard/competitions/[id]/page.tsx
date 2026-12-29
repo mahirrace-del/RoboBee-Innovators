@@ -20,6 +20,7 @@ import {
   formatCostLine,
   formatTeamSize,
   getRegistrationDeadlineMeta,
+  isPreLaunchCompetition,
   normalizeSegmentCost,
   type CompetitionContribution,
   type CompetitionRecord,
@@ -229,6 +230,54 @@ export default function MemberCompetitionDetailPage() {
     );
   }
 
+  if (isPreLaunchCompetition(comp.status)) {
+    return (
+      <div className={styles.page}>
+        <Link href="/dashboard/competitions" className={styles.detailBackLink}>
+          <ArrowLeft size={14} /> Back to Competition Arena
+        </Link>
+        <section className={styles.detailHero} style={{ alignItems: "center", textAlign: "center", padding: "2.4rem 1.8rem" }}>
+          <div className={styles.badgeRow} style={{ justifyContent: "center", marginTop: 0 }}>
+            <span className={`${styles.badge} ${comp.mode === "hosted" ? styles.badgeBlue : styles.badgeMaroon}`}>
+              {comp.mode === "hosted" ? "Hosted Tournament" : "Delegation Squad"}
+            </span>
+            <span className={`${styles.badge} ${styles.badgeGold}`}>Upcoming</span>
+            <span className={`${styles.badge} ${styles.badgeGold}`}>
+              <Clock size={11} /> Coming Soon
+            </span>
+          </div>
+          <h1 className={styles.title} style={{ color: "#84243a" }}>{comp.name}</h1>
+          <div
+            style={{
+              maxWidth: 520,
+              width: "100%",
+              padding: "1.4rem 1.5rem",
+              borderRadius: 14,
+              border: "1px dashed #d6b676",
+              background: "#fcf8ef",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: "0.65rem",
+            }}
+          >
+            <Lock size={30} color="#9c6f18" />
+            <strong style={{ fontSize: "1.05rem", color: "#27211d" }}>
+              Pre-Launch &mdash; Details &amp; Registration Locked
+            </strong>
+            <p style={{ margin: 0, fontSize: "0.88rem", color: "#5c534b", lineHeight: 1.58 }}>
+              {comp.teaserNote?.trim() ||
+                "This upcoming competition is currently in pre-launch. Full details, categories, fees, and applications will unlock when officially announced."}
+            </p>
+            <span className={`${styles.badge} ${styles.badgeGray}`}>
+              <Lock size={11} /> Registration Closed
+            </span>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   const segments: CompetitionSegment[] =
     Array.isArray(comp.segments) && comp.segments.length > 0
       ? comp.segments
@@ -253,7 +302,7 @@ export default function MemberCompetitionDetailPage() {
 
   const handleSubmitApplication = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+    if (!user || !comp || isPreLaunchCompetition(comp.status)) return;
     setFormError("");
     setError("");
 

@@ -15,6 +15,7 @@ import { treasuryFetch } from "@/lib/treasuryClient";
 import { formatBdt } from "@/lib/treasuryTypes";
 import {
   getRegistrationDeadlineMeta,
+  isPreLaunchCompetition,
   normalizeSegmentCost,
   type CompetitionContribution,
   type CompetitionRecord,
@@ -226,6 +227,52 @@ export default function CompetitionsPage() {
         ) : (
           <div className={styles.summaryGrid}>
             {competitions.map((comp) => {
+              if (isPreLaunchCompetition(comp.status)) {
+                return (
+                  <article key={comp.id} className={styles.summaryCard}>
+                    <div className={styles.badgeRow} style={{ marginTop: 0 }}>
+                      <span className={`${styles.badge} ${comp.mode === "hosted" ? styles.badgeBlue : styles.badgeMaroon}`}>
+                        {comp.mode === "hosted" ? "Hosted Tournament" : "Delegation Squad"}
+                      </span>
+                      <span className={`${styles.badge} ${styles.badgeGold}`}>Upcoming</span>
+                      <span className={`${styles.badge} ${styles.badgeGold}`}>
+                        <Clock size={11} /> Coming Soon
+                      </span>
+                    </div>
+
+                    <div>
+                      <h2 className={styles.compTitle} style={{ fontSize: "1.22rem", lineHeight: 1.28 }}>{comp.name}</h2>
+                    </div>
+
+                    <div
+                      style={{
+                        padding: "0.95rem 1rem",
+                        borderRadius: 12,
+                        border: "1px dashed #d6b676",
+                        background: "#fcf8ef",
+                        fontSize: "0.85rem",
+                        color: "#5c534b",
+                        lineHeight: 1.55,
+                      }}
+                    >
+                      {comp.teaserNote?.trim() ||
+                        "This upcoming competition is in pre-launch. Full details, categories, fees, and registration will unlock when officially announced."}
+                    </div>
+
+                    <div style={{ marginTop: "auto", paddingTop: "0.25rem" }}>
+                      <Link
+                        href={`/dashboard/competitions/${comp.id}`}
+                        className={styles.secondaryBtn}
+                        style={{ width: "100%", justifyContent: "center" }}
+                      >
+                        <Lock size={14} />
+                        <span>Coming Soon &mdash; Registration Closed</span>
+                      </Link>
+                    </div>
+                  </article>
+                );
+              }
+
               const segments: CompetitionSegment[] = Array.isArray(comp.segments) && comp.segments.length > 0
                 ? comp.segments
                 : [{ id: "default", name: comp.name || "General Contest", fee: comp.fee || 0, maxParticipants: comp.maxParticipants || 30 }];
@@ -358,7 +405,7 @@ export default function CompetitionsPage() {
               <label htmlFor="subteam-comp" className={styles.label}>Target Competition *</label>
               <select id="subteam-comp" className={styles.select} required value={selectedSubteamCompId} onChange={(e) => { setSelectedSubteamCompId(e.target.value); setSelectedSubteamSegmentId(""); }}>
                 <option value="">Select Competition...</option>
-                {competitions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                {competitions.filter((c) => !isPreLaunchCompetition(c.status)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </div>
             {selectedSubteamCompId && (
@@ -459,7 +506,7 @@ export default function CompetitionsPage() {
               <label htmlFor="vault-comp" className={styles.label}>Linked Competition (Optional)</label>
               <select id="vault-comp" className={styles.select} value={vaultCompId} onChange={(e) => { setVaultCompId(e.target.value); setVaultSegmentId(""); }}>
                 <option value="">General Lab R&amp;D</option>
-                {competitions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                {competitions.filter((c) => !isPreLaunchCompetition(c.status)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </div>
             <div className={styles.field}>

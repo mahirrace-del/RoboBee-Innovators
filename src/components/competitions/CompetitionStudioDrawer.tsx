@@ -37,6 +37,7 @@ import styles from "./competitions-ui.module.css";
 interface Props {
   open: boolean;
   editingComp: CompetitionRecord | null;
+  defaultStatus?: CompetitionStatus;
   onClose: () => void;
   onSave: (payload: Omit<CompetitionRecord, "id">) => Promise<void>;
 }
@@ -59,7 +60,7 @@ const DEFAULT_SEGMENTS = (): CompetitionSegment[] => [
   },
 ];
 
-export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: Props) {
+export function CompetitionStudioDrawer({ open, editingComp, defaultStatus = "Upcoming", onClose, onSave }: Props) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
@@ -79,6 +80,7 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
   const [eligibility, setEligibility] = useState("");
   const [rulebookUrl, setRulebookUrl] = useState("");
   const [description, setDescription] = useState("");
+  const [teaserNote, setTeaserNote] = useState("");
 
   // Step 2
   const [segments, setSegments] = useState<CompetitionSegment[]>(DEFAULT_SEGMENTS);
@@ -115,6 +117,7 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
       setEligibility(editingComp.eligibility || "");
       setRulebookUrl(editingComp.rulebookUrl || "");
       setDescription(editingComp.description || "");
+      setTeaserNote(editingComp.teaserNote || "");
       setPaymentInstructions(
         editingComp.paymentInstructions ||
           "Send Money to RoboBee bKash: 01902821018 (Personal) or hand over Cash at RoboBee Lab (75 North Chashara)."
@@ -156,7 +159,7 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
       setName("");
       setMode("delegation");
       setVisibility("public_and_members");
-      setStatus("Upcoming");
+      setStatus(defaultStatus || "Upcoming");
       setOrganizer("");
       setLocation("");
       setDate("");
@@ -167,6 +170,7 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
       setEligibility("");
       setRulebookUrl("");
       setDescription("");
+      setTeaserNote("");
       setSegments(DEFAULT_SEGMENTS());
       setRequiredFormFields([...BASIC_FORM_FIELD_KEYS]);
       setCustomFormFields([]);
@@ -174,7 +178,7 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
         "Send Money to RoboBee bKash: 01902821018 (Personal) or hand over Cash at RoboBee Lab (75 North Chashara)."
       );
     }
-  }, [open, editingComp]);
+  }, [open, editingComp, defaultStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -294,17 +298,18 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
 
   const handleSubmit = async () => {
     setErr("");
+    const isComingSoon = status === "Coming Soon";
     if (!name.trim()) {
       setStep(1);
       setErr("Competition title is required.");
       return;
     }
-    if (!date.trim()) {
+    if (!isComingSoon && !date.trim()) {
       setStep(1);
       setErr("Event start date is required.");
       return;
     }
-    if (!location.trim()) {
+    if (!isComingSoon && !location.trim()) {
       setStep(1);
       setErr("Location / venue is required.");
       return;
@@ -331,7 +336,7 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
       })
       .filter((s) => s.name.length > 0);
 
-    if (validSegments.length === 0) {
+    if (!isComingSoon && validSegments.length === 0) {
       setStep(2);
       setErr("Add at least one named competition category.");
       return;
@@ -356,8 +361,9 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
         rulebookUrl: rulebookUrl.trim(),
         paymentInstructions: paymentInstructions.trim(),
         description: description.trim(),
+        teaserNote: teaserNote.trim(),
         segments: validSegments,
-        fee: validSegments[0].fee,
+        fee: validSegments.length > 0 ? validSegments[0].fee : 0,
         maxParticipants: totalSlots,
         requiredFormFields,
         customFormFields,
@@ -489,12 +495,41 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
                   <div className={styles.field}>
                     <label htmlFor="cs-status" className={styles.label}>Status</label>
                     <select id="cs-status" className={styles.select} value={status} onChange={(e) => setStatus(e.target.value as CompetitionStatus)}>
-                      <option value="Upcoming">Upcoming</option>
+                      <option value="Coming Soon">Coming Soon (Pre-Launch — Hide Info &amp; Lock Reg)</option>
+                      <option value="Upcoming">Upcoming (Open for Registration)</option>
                       <option value="Ongoing">Ongoing</option>
                       <option value="Completed">Completed</option>
                     </select>
                   </div>
                 </div>
+
+                {status === "Coming Soon" && (
+                  <div
+                    style={{
+                      padding: "0.85rem 1rem",
+                      borderRadius: 12,
+                      background: "#fcf8ef",
+                      border: "1px dashed #d6b676",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "0.55rem",
+                    }}
+                  >
+                    <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "#78530b", lineHeight: 1.45 }}>
+                      Pre-Launch Mode Active: All saved details (dates, venue, prize pool, categories, fees, and form fields) stay private to Admins. Public &amp; club members only see an &ldquo;Upcoming &middot; Coming Soon&rdquo; teaser with registration completely locked.
+                    </div>
+                    <div className={styles.field}>
+                      <label htmlFor="cs-teaser" className={styles.label}>Public Coming Soon Teaser Note (Optional)</label>
+                      <input
+                        id="cs-teaser"
+                        className={styles.input}
+                        placeholder="e.g. Official details, categories, and registration will be announced soon."
+                        value={teaserNote}
+                        onChange={(e) => setTeaserNote(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <div className={styles.formGrid3}>
                   <div className={styles.field}>
@@ -748,7 +783,7 @@ export function CompetitionStudioDrawer({ open, editingComp, onClose, onSave }: 
               </button>
             ) : (
               <button type="button" className={styles.primaryBtn} disabled={saving} onClick={handleSubmit}>
-                <Check size={15} /> {saving ? "Saving..." : editingComp ? "Save Competition Changes" : "Launch Competition"}
+                <Check size={15} /> {saving ? "Saving..." : editingComp ? "Save Competition Changes" : status === "Coming Soon" ? "Pre-Launch (Coming Soon)" : "Launch Competition"}
               </button>
             )}
           </div>
