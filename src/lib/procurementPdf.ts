@@ -200,7 +200,7 @@ export async function generateProcurementPDF(options: ProcurementDocOptions): Pr
   const tableData = options.items.map((item, idx) => {
     const qtyText = typeof item.quantity === "number" ? `${item.quantity} pcs` : `${item.quantity || 1} pcs`;
     const proj = item.projectName || options.projectName || "RoboBee Build";
-    const categoryInfo = [item.category, item.source].filter(Boolean).join(" / ");
+    const categoryInfo = item.category || "Standard";
 
     return [
       String(idx + 1),

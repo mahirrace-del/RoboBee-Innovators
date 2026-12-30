@@ -541,7 +541,6 @@ function BomStudioContent() {
         name: i.part_name,
         quantity: i.quantity,
         category: i.category,
-        source: i.vendor || undefined,
         notes: i.notes || undefined,
       })),
     });
