@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { collection, doc, getDoc, getDocs } from "firebase/firestore";
 import { supabaseAdmin } from "@/lib/supabase";
 import { ensureAgentAdminAuth, getAgentDb } from "@/lib/executiveFirebase";
+import { getMemberAttendanceStatus, isHeldSession } from "@/lib/scheduleAttendance";
 import {
   assertSupabaseServiceRole,
   ensureMemberFeeProfile,
@@ -94,11 +95,13 @@ export async function GET(
     const accMap = new Map(accounts.map((a) => [a.id, a]));
 
     const allSessions = sessionsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
-    const attendedSessions = allSessions.filter(
-      (s) => Array.isArray(s.attendees) && s.attendees.includes(uid)
-    ).length;
+    const heldSessions = allSessions.filter((s) => isHeldSession(s));
+    const attendedSessions = heldSessions.filter((s) => {
+      const st = getMemberAttendanceStatus(s, uid, memberEmailLower);
+      return st === "present" || st === "late";
+    }).length;
     const attendancePct =
-      allSessions.length > 0 ? Math.round((attendedSessions / allSessions.length) * 100) : 0;
+      heldSessions.length > 0 ? Math.round((attendedSessions / heldSessions.length) * 100) : 0;
 
     const activeCheckouts = checkoutsSnap.docs
       .map((d) => ({ id: d.id, ...(d.data() as any) }))
@@ -192,7 +195,7 @@ export async function GET(
       attendance: {
         pct: attendancePct,
         attended: attendedSessions,
-        total: allSessions.length,
+        total: heldSessions.length,
       },
       activeCheckouts,
       recentTasks: recentTasks.slice(0, 12),

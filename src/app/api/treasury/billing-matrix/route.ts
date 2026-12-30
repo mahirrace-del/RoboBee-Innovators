@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { collection, doc, getDocs, updateDoc } from "firebase/firestore";
 import { supabaseAdmin } from "@/lib/supabase";
 import { ensureAgentAdminAuth, getAgentDb } from "@/lib/executiveFirebase";
+import { getMemberAttendanceStatus, isHeldSession } from "@/lib/scheduleAttendance";
 import {
   assertSupabaseServiceRole,
   ensureMemberFeeProfile,
@@ -95,8 +96,9 @@ export async function GET(req: NextRequest) {
       pendingSubCountByUid.set(s.member_uid, (pendingSubCountByUid.get(s.member_uid) || 0) + 1);
     });
 
-    const allSessions = sessionsSnap.docs.map((d) => d.data());
-    const totalSessions = allSessions.length;
+    const allSessions = sessionsSnap.docs.map((d) => d.data() as any);
+    const heldSessions = allSessions.filter((s) => isHeldSession(s));
+    const totalSessions = heldSessions.length;
 
     const nowMs = Date.now();
     const checkouts = checkoutsSnap.docs.map((d) => d.data());
@@ -144,9 +146,10 @@ export async function GET(req: NextRequest) {
               0
             );
 
-      const attendedSessions = allSessions.filter(
-        (s) => Array.isArray(s.attendees) && s.attendees.includes(u.uid)
-      ).length;
+      const attendedSessions = heldSessions.filter((s) => {
+        const st = getMemberAttendanceStatus(s, u.uid, u.email);
+        return st === "present" || st === "late";
+      }).length;
       const attendancePct =
         totalSessions > 0 ? Math.round((attendedSessions / totalSessions) * 100) : 0;
 

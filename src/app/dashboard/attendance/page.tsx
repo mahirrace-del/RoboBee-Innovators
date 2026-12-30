@@ -4,21 +4,23 @@ import React, { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
 import { db } from "@/lib/firebase";
-import { 
-  collection, query, orderBy, onSnapshot, doc, updateDoc, arrayUnion, setDoc, serverTimestamp 
+import {
+  collection, query, orderBy, onSnapshot
 } from "firebase/firestore";
-import { 
-  ALL_ROBOTICS_LESSONS, 
-  RoboticsLesson, 
-  getLessonById 
+import {
+  ALL_ROBOTICS_LESSONS,
+  RoboticsLesson,
+  getLessonById
 } from "@/lib/curriculumData";
-import { 
-  ScheduledClassSession, 
-  calculateScheduleProgression, 
+import {
+  ScheduledClassSession,
+  calculateScheduleProgression,
   getLessonForSession,
-  getMemberAttendanceRecord 
+  getMemberAttendanceRecord,
+  getMemberAttendanceStatus
 } from "@/lib/scheduleAttendance";
 import { ProtectedSlideViewer } from "@/components/curriculum/ProtectedSlideViewer";
+import { treasuryFetch } from "@/lib/treasuryClient";
 import styles from "./attendance.module.css";
 import { 
   Calendar, CheckCircle, Clock, Users, BookOpen, 
@@ -32,6 +34,8 @@ export default function AttendancePage() {
   const [sessions, setSessions] = useState<ScheduledClassSession[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [projectorLesson, setProjectorLesson] = useState<RoboticsLesson | null>(null);
+  const [checkingInId, setCheckingInId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Subscribe to real-time sessions
   useEffect(() => {
@@ -52,6 +56,10 @@ export default function AttendancePage() {
           instructor: data.instructor || "RoboBEE Faculty",
           location: data.location || "RoboBEE Lab",
           attendees: Array.isArray(data.attendees) ? data.attendees : [],
+          attendanceMap:
+            data.attendanceMap && typeof data.attendanceMap === "object"
+              ? data.attendanceMap
+              : {},
           notes: data.notes || ""
         };
       });
@@ -78,37 +86,41 @@ export default function AttendancePage() {
 
   // Compute Current User's Attendance History & Stats
   const userStats = useMemo(() => {
-    if (!user) return { attendedCount: 0, totalHeld: 0, percentage: 100, history: [] };
+    if (!user) {
+      return {
+        attendedCount: 0,
+        presentCount: 0,
+        lateCount: 0,
+        excusedCount: 0,
+        totalHeld: 0,
+        percentage: 100,
+        history: [],
+      };
+    }
     return getMemberAttendanceRecord(sessions, user.uid, user.email || undefined);
   }, [sessions, user]);
 
-  // Handle Member Self Check-In for Live Session
-  const handleCheckIn = async (sessionId: string, session: ScheduledClassSession) => {
+  // Handle Member Self Check-In for Live Session (atomic server API)
+  const handleCheckIn = async (sessionId: string) => {
     if (!user) return;
+    setCheckingInId(sessionId);
+    setFeedback(null);
     try {
-      // 1. Update session attendees array with strictly the student's unique UID
-      await updateDoc(doc(db, "sessions", sessionId), {
-        attendees: arrayUnion(user.uid),
-        updatedAt: serverTimestamp()
+      const res = await treasuryFetch<{ ok: boolean }>("/api/attendance/check-in", {
+        method: "POST",
+        body: JSON.stringify({ sessionId }),
       });
-
-      // 2. Write attendance record in attendance collection for dedication score
-      const attId = `${sessionId}_${user.uid}`;
-      await setDoc(doc(db, "attendance", attId), {
-        userId: user.uid,
-        userEmail: user.email || "",
-        sessionId: sessionId,
-        classId: session.lessonId || sessionId,
-        className: session.title,
-        date: session.date,
-        status: "present",
-        verifiedAt: serverTimestamp()
-      }, { merge: true });
-
-      alert("Successfully checked in to today's live robotics session! 🎉");
-    } catch (error) {
+      if (res?.ok) {
+        setFeedback({ type: "success", text: "Checked in to today's live robotics session." });
+      }
+    } catch (error: any) {
       console.error("Check-in error:", error);
-      alert("Failed to check in. Please notify your lab instructor.");
+      setFeedback({
+        type: "error",
+        text: error?.message || "Failed to check in. Please notify your lab instructor.",
+      });
+    } finally {
+      setCheckingInId(null);
     }
   };
 
@@ -131,13 +143,31 @@ export default function AttendancePage() {
             <Link
               href="/dashboard/admin/attendance"
               className={styles.actionBtn}
-              style={{ background: '#6B0F24', borderColor: '#9c6f18', color: 'var(--text-primary)' }}
+              style={{ background: '#6B0F24', borderColor: '#6B0F24', color: '#ffffff' }}
             >
-              <Shield size={16} color="#9c6f18" />
+              <Shield size={16} color="#fcd34d" />
               Instructor Attendance Command
             </Link>
           )}
         </div>
+
+        {feedback && (
+          <div
+            role="status"
+            style={{
+              marginTop: "0.9rem",
+              padding: "0.7rem 0.95rem",
+              borderRadius: "9px",
+              fontSize: "0.86rem",
+              fontWeight: 600,
+              background: feedback.type === "success" ? "#ecfdf5" : "#fef2f2",
+              border: `1px solid ${feedback.type === "success" ? "#a7f3d0" : "#fecaca"}`,
+              color: feedback.type === "success" ? "#065f46" : "#991b1b",
+            }}
+          >
+            {feedback.text}
+          </div>
+        )}
       </div>
 
       {/* Member Attendance Overview Stats */}
@@ -204,26 +234,30 @@ export default function AttendancePage() {
             <div>
               {/* Check-In Button for Member */}
               {(() => {
-                const isCheckedIn = (progression.activeSession.attendees || []).some(
-                  a => a === user?.uid || (user?.email && a.toLowerCase() === user.email.toLowerCase())
-                );
+                const liveStatus = user
+                  ? getMemberAttendanceStatus(progression.activeSession, user.uid, user.email || undefined)
+                  : "absent";
+                const isCheckedIn = liveStatus === "present" || liveStatus === "late";
 
                 if (isCheckedIn) {
                   return (
                     <div className={`${styles.checkInBtn} ${styles.checkInBtnDisabled}`}>
                       <CheckCircle size={18} />
-                      You Are Checked In ✓
+                      {liveStatus === "late" ? "Marked Late ✓" : "You Are Checked In ✓"}
                     </div>
                   );
                 }
 
                 return (
                   <button
-                    onClick={() => handleCheckIn(progression.activeSession!.id, progression.activeSession!)}
+                    onClick={() => handleCheckIn(progression.activeSession!.id)}
+                    disabled={checkingInId === progression.activeSession!.id}
                     className={styles.checkInBtn}
                   >
                     <Check size={18} />
-                    Check In Now (I am in Lab)
+                    {checkingInId === progression.activeSession!.id
+                      ? "Checking In..."
+                      : "Check In Now (I am in Lab)"}
                   </button>
                 );
               })()}
@@ -335,17 +369,23 @@ export default function AttendancePage() {
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            {userStats.history.map(({ session, lesson, attended }) => {
+            {userStats.history.map(({ session, lesson, attended, status }) => {
               return (
                 <div
                   key={session.id}
-                  className={`${styles.historyCard} ${attended ? styles.historyCardAttended : styles.historyCardMissed}`}
+                  className={`${styles.historyCard} ${
+                    status === "present" || status === "late"
+                      ? styles.historyCardAttended
+                      : status === "excused"
+                      ? styles.historyCardExcused
+                      : styles.historyCardMissed
+                  }`}
                 >
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem', flexWrap: 'wrap' }}>
                       <span className={styles.lessonTag}>{session.lessonCode}</span>
                       <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                        📅 {session.date} &bull; {session.time || '15:30'}
+                        {session.date} &bull; {session.time || '15:30'}
                       </span>
                     </div>
 
@@ -360,30 +400,62 @@ export default function AttendancePage() {
                   <div className={styles.historyActions}>
                     {/* Status Badge */}
                     <div style={{ textAlign: 'right', marginBottom: '0.5rem' }}>
-                      {attended ? (
+                      {status === "present" ? (
                         <span style={{
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '0.35rem',
-                          background: 'rgba(16, 185, 129, 0.15)',
-                          color: '#10b981',
-                          border: '1px solid rgba(16, 185, 129, 0.3)',
+                          background: '#d1fae5',
+                          color: '#065f46',
+                          border: '1px solid #6ee7b7',
                           padding: '0.3rem 0.75rem',
                           borderRadius: '20px',
                           fontSize: '0.8rem',
                           fontWeight: 800
                         }}>
                           <CheckCircle size={14} />
-                          Attended ✓ (+10 XP)
+                          Present ✓ (+10 XP)
+                        </span>
+                      ) : status === "late" ? (
+                        <span style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          background: '#fef3c7',
+                          color: '#92400e',
+                          border: '1px solid #fcd34d',
+                          padding: '0.3rem 0.75rem',
+                          borderRadius: '20px',
+                          fontSize: '0.8rem',
+                          fontWeight: 800
+                        }}>
+                          <Clock size={14} />
+                          Late (+10 XP)
+                        </span>
+                      ) : status === "excused" ? (
+                        <span style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          background: '#dbeafe',
+                          color: '#1e40af',
+                          border: '1px solid #93c5fd',
+                          padding: '0.3rem 0.75rem',
+                          borderRadius: '20px',
+                          fontSize: '0.8rem',
+                          fontWeight: 800
+                        }}>
+                          <AlertCircle size={14} />
+                          Excused
                         </span>
                       ) : (
                         <span style={{
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '0.35rem',
-                          background: 'rgba(239, 68, 68, 0.15)',
-                          color: '#ef4444',
-                          border: '1px solid rgba(239, 68, 68, 0.3)',
+                          background: '#fee2e2',
+                          color: '#991b1b',
+                          border: '1px solid #fca5a5',
                           padding: '0.3rem 0.75rem',
                           borderRadius: '20px',
                           fontSize: '0.8rem',

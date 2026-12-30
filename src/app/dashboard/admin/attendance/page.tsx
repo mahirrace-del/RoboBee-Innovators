@@ -1,35 +1,55 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { db } from "@/lib/firebase";
-import { 
-  collection, query, onSnapshot, addDoc, updateDoc, doc, 
-  serverTimestamp, orderBy, deleteDoc 
-} from "firebase/firestore";
-import { 
-  ALL_ROBOTICS_LESSONS, 
-  COURSE_SPACES, 
-  RoboticsLesson, 
-  CourseTier, 
-  getLessonById 
+import { collection, onSnapshot } from "firebase/firestore";
+import {
+  ALL_ROBOTICS_LESSONS,
+  COURSE_SPACES,
+  RoboticsLesson,
+  getLessonById,
 } from "@/lib/curriculumData";
-import { 
-  ScheduledClassSession, 
-  calculateScheduleProgression, 
-  saveSessionAttendance, 
+import {
+  AttendanceEntry,
+  AttendanceStatus,
+  ScheduledClassSession,
+  SessionStatus,
+  calculateScheduleProgression,
+  computeSessionAttendanceSummary,
   getDefaultNextClassDate,
   getLessonForSession,
-  resolveUniquePresentMemberIds,
-  isMemberPresentInSession
+  getMemberAttendanceStatus,
+  isHeldSession,
 } from "@/lib/scheduleAttendance";
 import { ProtectedSlideViewer } from "@/components/curriculum/ProtectedSlideViewer";
-import styles from "./admin-attendance.module.css";
-import { 
-  Calendar, CheckCircle, Clock, Users, Trash2, 
-  Play, Radio, Tv, Search, Plus, Sparkles, BookOpen, AlertCircle, ArrowRight, Lock, Unlock
-} from "lucide-react";
 import { subscribeUnlockedClasses, toggleClassUnlock } from "@/lib/curriculumAccess";
+import { treasuryFetch } from "@/lib/treasuryClient";
+import styles from "./admin-attendance.module.css";
+import {
+  Calendar,
+  CheckCircle,
+  Clock,
+  Lock,
+  MapPin,
+  Play,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  Tv,
+  Unlock,
+  Users,
+} from "lucide-react";
+
+interface RosterPerson {
+  id: string;
+  name: string;
+  username: string;
+  email: string;
+  role: string;
+  memberCode?: string;
+}
 
 function formatLocalDate(d: Date): string {
   const y = d.getFullYear();
@@ -46,200 +66,467 @@ function getRelativePastFriday(daysOffset = 0): string {
   return formatLocalDate(d);
 }
 
+function getInitials(name: string): string {
+  const parts = String(name || "M").trim().split(/\s+/);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return parts[0].slice(0, 2).toUpperCase();
+}
+
 export default function AdminAttendancePage() {
   const { role, canManage, userData } = useAuth();
   const canAccess = role === "admin" || canManage("manage_attendance");
 
   const [sessions, setSessions] = useState<ScheduledClassSession[]>([]);
-  const [members, setMembers] = useState<any[]>([]);
-  const [activeTab, setActiveTab] = useState<'sessions' | 'matrix'>('sessions');
+  const [students, setStudents] = useState<RosterPerson[]>([]);
+  const [admins, setAdmins] = useState<RosterPerson[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<"sessions" | "matrix">("sessions");
   const [unlockedClassIds, setUnlockedClassIds] = useState<string[]>([]);
+  const [toast, setToast] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // Form State for Scheduling a Class (Supports both Future and Earlier Past Dates!)
-  const [selectedLessonId, setSelectedLessonId] = useState<string>(() => ALL_ROBOTICS_LESSONS[0]?.id || "je-m1-c01");
-  const [customTitle, setCustomTitle] = useState<string>("");
-  const [newDate, setNewDate] = useState<string>(() => getDefaultNextClassDate().dateStr);
-  const [newTime, setNewTime] = useState<string>(() => getDefaultNextClassDate().timeStr);
-  const [newStatus, setNewStatus] = useState<'upcoming' | 'active' | 'completed'>('upcoming');
-  const [location, setLocation] = useState<string>("RoboBEE Lab (Kids Den Int. Preschool)");
-  const [isCreating, setIsCreating] = useState<boolean>(false);
-  const [isScheduleOpen, setIsScheduleOpen] = useState<boolean>(false);
+  // Filters on Session List
+  const [statusFilter, setStatusFilter] = useState<"all" | SessionStatus>("all");
+  const [sessionSearch, setSessionSearch] = useState("");
 
-  // Inline Date Editing State on Existing Sessions
+  // Matrix Filters
+  const [includeAdminsInMatrix, setIncludeAdminsInMatrix] = useState(false);
+  const [matrixSearch, setMatrixSearch] = useState("");
+
+  // Schedule Class Form
+  const [isScheduleOpen, setIsScheduleOpen] = useState(false);
+  const [selectedLessonId, setSelectedLessonId] = useState<string>(
+    () => ALL_ROBOTICS_LESSONS[0]?.id || "je-m1-c01"
+  );
+  const [customTitle, setCustomTitle] = useState("");
+  const [newDate, setNewDate] = useState(() => getDefaultNextClassDate().dateStr);
+  const [newTime, setNewTime] = useState(() => getDefaultNextClassDate().timeStr);
+  const [newStatus, setNewStatus] = useState<SessionStatus>("upcoming");
+  const [location, setLocation] = useState("RoboBee Lab (Kids Den Int. Preschool)");
+  const [isCreating, setIsCreating] = useState(false);
+  const [isAutoScheduling, setIsAutoScheduling] = useState(false);
+
+  // Inline Date/Time Editing & Delete Confirm
   const [editingDateSessionId, setEditingDateSessionId] = useState<string | null>(null);
-  const [editDateValue, setEditDateValue] = useState<string>("");
+  const [editDateValue, setEditDateValue] = useState("");
+  const [editTimeValue, setEditTimeValue] = useState("15:30");
+  const [savingMetaId, setSavingMetaId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  // Slide-Over Attendance Drawer State
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [draftStatuses, setDraftStatuses] = useState<Record<string, AttendanceStatus>>({});
+  const [draftNotes, setDraftNotes] = useState("");
+  const [isDirty, setIsDirty] = useState(false);
+  const [includeAdminsInRoster, setIncludeAdminsInRoster] = useState(false);
+  const [memberSearchQuery, setMemberSearchQuery] = useState("");
+  const [isSavingAttendance, setIsSavingAttendance] = useState(false);
+
+  // Projector Slide Deck Modal
+  const [projectorLesson, setProjectorLesson] = useState<RoboticsLesson | null>(null);
 
   const todayStr = formatLocalDate(new Date());
 
-  // Active Session Attendance Taking
-  const [activeAttendanceSession, setActiveAttendanceSession] = useState<ScheduledClassSession | null>(null);
-  const [presentMemberIds, setPresentMemberIds] = useState<Set<string>>(new Set());
-  const [memberSearchQuery, setMemberSearchQuery] = useState<string>("");
-  const [isSavingAttendance, setIsSavingAttendance] = useState<boolean>(false);
+  const showToast = useCallback((type: "success" | "error", text: string) => {
+    setToast({ type, text });
+  }, []);
 
-  // Projector View Modal
-  const [projectorLesson, setProjectorLesson] = useState<RoboticsLesson | null>(null);
+  // Load sessions + clean student/admin rosters from server API
+  const refreshAttendanceData = useCallback(async () => {
+    if (!canAccess) return;
+    try {
+      const res = await treasuryFetch<{
+        ok: boolean;
+        sessions: ScheduledClassSession[];
+        students: RosterPerson[];
+        admins: RosterPerson[];
+      }>("/api/attendance/sessions");
+      if (res?.ok) {
+        setSessions(Array.isArray(res.sessions) ? res.sessions : []);
+        setStudents(Array.isArray(res.students) ? res.students : []);
+        setAdmins(Array.isArray(res.admins) ? res.admins : []);
+      }
+    } catch (err: any) {
+      showToast("error", err?.message || "Could not load attendance data.");
+    } finally {
+      setLoading(false);
+    }
+  }, [canAccess, showToast]);
 
-  // 1. Fetch Real-time Sessions
   useEffect(() => {
     if (!canAccess) return;
+    refreshAttendanceData();
 
-    const qSessions = query(collection(db, "sessions"), orderBy("date", "desc"));
-    const unsubSessions = onSnapshot(qSessions, (snap) => {
-      const loaded: ScheduledClassSession[] = snap.docs.map(d => {
-        const data = d.data();
-        return {
-          id: d.id,
-          lessonId: data.lessonId || "",
-          lessonCode: data.lessonCode || "",
-          title: data.title || "Robotics Class Session",
-          courseTier: data.courseTier || "beginner",
-          date: data.date || "",
-          time: data.time || "15:30",
-          durationMinutes: data.durationMinutes || 60,
-          status: data.status || "upcoming",
-          instructor: data.instructor || "RoboBEE Faculty",
-          location: data.location || "RoboBEE Lab",
-          attendees: Array.isArray(data.attendees) ? data.attendees : [],
-          notes: data.notes || ""
-        };
-      });
-      setSessions(loaded);
-    });
-
-    // 2. Fetch Active Members from users collection
-    const qUsers = query(collection(db, "users"));
-    const unsubUsers = onSnapshot(qUsers, (snap) => {
-      const activeMembers = snap.docs
-        .map(d => ({ id: d.id, ...d.data() }))
-        .filter((u: any) => u.role === "member" || u.role === "admin");
-      setMembers(activeMembers);
-    });
+    // Real-time session updates (read-only listener so live check-ins show up instantly)
+    const unsubSessions = onSnapshot(
+      collection(db, "sessions"),
+      (snap) => {
+        const list: ScheduledClassSession[] = snap.docs
+          .map((d) => {
+            const data = d.data() as Record<string, any>;
+            return {
+              id: d.id,
+              lessonId: String(data.lessonId || ""),
+              lessonCode: String(data.lessonCode || "CLASS"),
+              title: String(data.title || "Robotics Class Session"),
+              courseTier: data.courseTier || "beginner",
+              date: String(data.date || ""),
+              time: String(data.time || "15:30"),
+              durationMinutes: Number(data.durationMinutes || 60),
+              status:
+                data.status === "active" || data.status === "completed"
+                  ? data.status
+                  : ("upcoming" as SessionStatus),
+              instructor: String(data.instructor || "RoboBee Faculty"),
+              location: String(data.location || "RoboBee Lab"),
+              attendees: Array.isArray(data.attendees) ? data.attendees : [],
+              attendanceMap:
+                data.attendanceMap && typeof data.attendanceMap === "object"
+                  ? (data.attendanceMap as Record<string, AttendanceEntry>)
+                  : {},
+              notes: String(data.notes || ""),
+            };
+          })
+          .sort((a, b) => {
+            const dateCmp = String(b.date || "").localeCompare(String(a.date || ""));
+            if (dateCmp !== 0) return dateCmp;
+            return String(b.lessonCode || "").localeCompare(String(a.lessonCode || ""));
+          });
+        setSessions(list);
+      },
+      () => {}
+    );
 
     const unsubUnlock = subscribeUnlockedClasses((ids) => setUnlockedClassIds(ids));
 
     return () => {
       unsubSessions();
-      unsubUsers();
       unsubUnlock();
     };
-  }, [canAccess]);
+  }, [canAccess, refreshAttendanceData]);
 
-  // Auto-sanitize any legacy session in Firestore that stored both uid and email in attendees
+  const activeSession = useMemo(
+    () => (activeSessionId ? sessions.find((s) => s.id === activeSessionId) || null : null),
+    [activeSessionId, sessions]
+  );
+
+  // Close drawer on Escape
   useEffect(() => {
-    if (!canAccess || members.length === 0 || sessions.length === 0) return;
-    sessions.forEach((s) => {
-      const raw = s.attendees || [];
-      if (raw.length === 0) return;
-      const cleanIds = resolveUniquePresentMemberIds(raw, members);
-      const needsCleanup =
-        raw.length !== cleanIds.length ||
-        raw.some((val, idx) => val !== cleanIds[idx]);
-      if (needsCleanup) {
-        updateDoc(doc(db, "sessions", s.id), {
-          attendees: cleanIds,
-        }).catch(() => {});
+    if (!activeSessionId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setActiveSessionId(null);
+        setIsDirty(false);
       }
-    });
-  }, [canAccess, sessions, members]);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeSessionId]);
 
-  // Compute Schedule Progression & Metrics
+  // Progression calculations
   const progression = useMemo(() => {
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     const currentSessions = sessions.filter((session) => {
       if (session.status !== "upcoming") return true;
       const sessionDay = session.date.slice(0, 10);
-      return !/^\d{4}-\d{2}-\d{2}$/.test(sessionDay) || sessionDay >= today;
+      return !/^\d{4}-\d{2}-\d{2}$/.test(sessionDay) || sessionDay >= todayStr;
     });
     return calculateScheduleProgression(currentSessions);
-  }, [sessions]);
+  }, [sessions, todayStr]);
 
-  // When progression updates, if selectedLessonId has not been chosen, default to suggestedNextLesson
+  // Default scheduler dropdown to next suggested syllabus lesson
   useEffect(() => {
-    if (progression.suggestedNextLesson && !sessions.some(s => s.lessonId === selectedLessonId)) {
+    if (
+      progression.suggestedNextLesson &&
+      !sessions.some((s) => s.lessonId === selectedLessonId)
+    ) {
       setSelectedLessonId(progression.suggestedNextLesson.id);
     }
-  }, [progression.suggestedNextLesson]);
+  }, [progression.suggestedNextLesson, sessions, selectedLessonId]);
 
-  // Selected Lesson details for preview in form
-  const currentSelectedLesson = useMemo(() => {
-    return selectedLessonId === "custom" 
-      ? null 
-      : ALL_ROBOTICS_LESSONS.find(l => l.id === selectedLessonId);
-  }, [selectedLessonId]);
+  const heldSessions = useMemo(
+    () => sessions.filter((s) => isHeldSession(s)),
+    [sessions]
+  );
 
-  // Schedule a Class Session
+  const avgStudentAttendancePct = useMemo(() => {
+    if (heldSessions.length === 0 || students.length === 0) return null;
+    let totalAttended = 0;
+    const totalPossible = heldSessions.length * students.length;
+    for (const s of heldSessions) {
+      const sum = computeSessionAttendanceSummary(s, students);
+      totalAttended += sum.present + sum.late;
+    }
+    return totalPossible > 0 ? Math.round((totalAttended / totalPossible) * 100) : 0;
+  }, [heldSessions, students]);
+
+  const currentSelectedLesson = useMemo(
+    () =>
+      selectedLessonId === "custom"
+        ? null
+        : ALL_ROBOTICS_LESSONS.find((l) => l.id === selectedLessonId) || null,
+    [selectedLessonId]
+  );
+
+  // Filtered session list
+  const visibleSessions = useMemo(() => {
+    return sessions.filter((s) => {
+      if (statusFilter !== "all" && s.status !== statusFilter) return false;
+      if (sessionSearch.trim()) {
+        const q = sessionSearch.trim().toLowerCase();
+        return (
+          s.title.toLowerCase().includes(q) ||
+          s.lessonCode.toLowerCase().includes(q) ||
+          s.date.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [sessions, statusFilter, sessionSearch]);
+
+  // Open Attendance Slide-Over Drawer for a session
+  const handleOpenAttendance = useCallback(
+    (session: ScheduledClassSession) => {
+      const allKnown = [...students, ...admins];
+      const nextDraft: Record<string, AttendanceStatus> = {};
+      for (const person of allKnown) {
+        nextDraft[person.id] = getMemberAttendanceStatus(session, person.id, person.email);
+      }
+      setDraftStatuses(nextDraft);
+      setDraftNotes(session.notes || "");
+      setMemberSearchQuery("");
+      setIsDirty(false);
+      setActiveSessionId(session.id);
+    },
+    [students, admins]
+  );
+
+  const rosterPeople = useMemo(
+    () => (includeAdminsInRoster ? [...students, ...admins] : students),
+    [includeAdminsInRoster, students, admins]
+  );
+
+  const filteredRosterPeople = useMemo(() => {
+    const q = memberSearchQuery.trim().toLowerCase();
+    if (!q) return rosterPeople;
+    return rosterPeople.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.username.toLowerCase().includes(q) ||
+        m.email.toLowerCase().includes(q)
+    );
+  }, [rosterPeople, memberSearchQuery]);
+
+  // Live drawer counts strictly for students
+  const drawerStudentSummary = useMemo(() => {
+    let present = 0;
+    let late = 0;
+    let excused = 0;
+    let absent = 0;
+    for (const s of students) {
+      const st = draftStatuses[s.id] || "absent";
+      if (st === "present") present++;
+      else if (st === "late") late++;
+      else if (st === "excused") excused++;
+      else absent++;
+    }
+    return { present, late, excused, absent, total: students.length };
+  }, [students, draftStatuses]);
+
+  const handleSetMemberStatus = (memberId: string, status: AttendanceStatus) => {
+    setDraftStatuses((prev) => ({ ...prev, [memberId]: status }));
+    setIsDirty(true);
+  };
+
+  const handleBatchSetStatus = (status: AttendanceStatus) => {
+    setDraftStatuses((prev) => {
+      const next = { ...prev };
+      for (const person of rosterPeople) {
+        next[person.id] = status;
+      }
+      return next;
+    });
+    setIsDirty(true);
+  };
+
+  const handleSaveAttendance = async (markCompleted = false) => {
+    if (!activeSession) return;
+    setIsSavingAttendance(true);
+    try {
+      const records: Record<string, { status: AttendanceStatus }> = {};
+      for (const person of [...students, ...admins]) {
+        records[person.id] = {
+          status: draftStatuses[person.id] || "absent",
+        };
+      }
+      const nextStatus: SessionStatus | undefined = markCompleted ? "completed" : undefined;
+
+      const res = await treasuryFetch<{
+        ok: boolean;
+        summary: { present: number; late: number; excused: number; totalStudents: number };
+      }>(`/api/attendance/sessions/${encodeURIComponent(activeSession.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          action: "save_attendance",
+          records,
+          notes: draftNotes,
+          ...(nextStatus ? { status: nextStatus } : {}),
+        }),
+      });
+
+      if (res?.ok) {
+        const s = res.summary;
+        const attendedTotal = (s?.present || 0) + (s?.late || 0);
+        showToast(
+          "success",
+          `Saved attendance for ${activeSession.lessonCode}: ${attendedTotal}/${s?.totalStudents || students.length} students present${markCompleted ? " (marked completed)" : ""}.`
+        );
+        setIsDirty(false);
+        setActiveSessionId(null);
+        await refreshAttendanceData();
+      }
+    } catch (err: any) {
+      showToast("error", err?.message || "Failed to save attendance.");
+    } finally {
+      setIsSavingAttendance(false);
+    }
+  };
+
+  // Schedule Class via API
   const handleScheduleClass = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newDate) return;
     setIsCreating(true);
-
     try {
-      let finalTitle = customTitle;
-      let finalCode = "SPECIAL";
-      let finalTier: CourseTier = "beginner";
-      let duration = 60;
+      const payload = currentSelectedLesson
+        ? {
+            action: "create",
+            lessonId: currentSelectedLesson.id,
+            lessonCode: currentSelectedLesson.code,
+            title: currentSelectedLesson.title,
+            courseTier: currentSelectedLesson.courseId,
+            durationMinutes: currentSelectedLesson.durationMinutes,
+            date: newDate,
+            time: newTime,
+            status: newStatus,
+            location,
+          }
+        : {
+            action: "create",
+            lessonId: "",
+            lessonCode: "SPECIAL",
+            title: customTitle.trim() || "Robotics Workshop Session",
+            courseTier: "beginner",
+            durationMinutes: 60,
+            date: newDate,
+            time: newTime,
+            status: newStatus,
+            location,
+          };
 
-      if (currentSelectedLesson) {
-        finalTitle = currentSelectedLesson.title;
-        finalCode = currentSelectedLesson.code;
-        finalTier = currentSelectedLesson.courseId;
-        duration = currentSelectedLesson.durationMinutes;
-      } else if (!finalTitle) {
-        finalTitle = "Robotics Workshop Session";
-      }
+      const res = await treasuryFetch<{ ok: boolean; session: ScheduledClassSession }>(
+        "/api/attendance/sessions",
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }
+      );
 
-      const docRef = await addDoc(collection(db, "sessions"), {
-        lessonId: selectedLessonId === "custom" ? "" : selectedLessonId,
-        lessonCode: finalCode,
-        title: finalTitle,
-        courseTier: finalTier,
-        date: newDate,
-        time: newTime,
-        durationMinutes: duration,
-        status: newStatus,
-        instructor: "RoboBEE Faculty",
-        location: location,
-        attendees: [],
-        createdAt: serverTimestamp()
-      });
+      if (res?.ok && res.session) {
+        if (currentSelectedLesson) {
+          const currIdx = ALL_ROBOTICS_LESSONS.findIndex((l) => l.id === currentSelectedLesson.id);
+          if (currIdx >= 0 && currIdx < ALL_ROBOTICS_LESSONS.length - 1) {
+            setSelectedLessonId(ALL_ROBOTICS_LESSONS[currIdx + 1].id);
+          }
+        }
+        setCustomTitle("");
+        setIsScheduleOpen(false);
+        await refreshAttendanceData();
 
-      const createdSession: ScheduledClassSession = {
-        id: docRef.id,
-        lessonId: selectedLessonId === "custom" ? "" : selectedLessonId,
-        lessonCode: finalCode,
-        title: finalTitle,
-        courseTier: finalTier,
-        date: newDate,
-        time: newTime,
-        durationMinutes: duration,
-        status: newStatus,
-        instructor: "RoboBEE Faculty",
-        location: location,
-        attendees: [],
-        notes: "",
-      };
-
-      // Suggest the next lesson in sequence for the next form entry
-      if (currentSelectedLesson) {
-        const currIdx = ALL_ROBOTICS_LESSONS.findIndex(l => l.id === currentSelectedLesson.id);
-        if (currIdx >= 0 && currIdx < ALL_ROBOTICS_LESSONS.length - 1) {
-          setSelectedLessonId(ALL_ROBOTICS_LESSONS[currIdx + 1].id);
+        if (newStatus === "completed" || newDate <= todayStr) {
+          handleOpenAttendance(res.session);
+          showToast("success", `Recorded ${res.session.lessonCode} — mark student attendance now.`);
+        } else {
+          showToast("success", `Scheduled ${res.session.lessonCode}: ${res.session.title} on ${newDate}.`);
         }
       }
-      setCustomTitle("");
-      setIsScheduleOpen(false);
-      if (newStatus === "completed" || newDate <= todayStr) {
-        handleOpenAttendance(createdSession);
-      } else {
-        alert(`Successfully scheduled: ${finalTitle} on ${newDate}!`);
-      }
-    } catch (error) {
-      console.error("Error creating session:", error);
-      alert("Failed to schedule class session.");
+    } catch (err: any) {
+      showToast("error", err?.message || "Failed to schedule class session.");
     } finally {
       setIsCreating(false);
+    }
+  };
+
+  const handleAutoScheduleNext4 = async () => {
+    setIsAutoScheduling(true);
+    try {
+      const res = await treasuryFetch<{ ok: boolean; createdCount: number }>(
+        "/api/attendance/sessions",
+        {
+          method: "POST",
+          body: JSON.stringify({ action: "auto_schedule_next_4" }),
+        }
+      );
+      if (res?.ok) {
+        await refreshAttendanceData();
+        showToast("success", `Scheduled the next ${res.createdCount} Friday classes automatically.`);
+      }
+    } catch (err: any) {
+      showToast("error", err?.message || "Failed to auto-schedule sessions.");
+    } finally {
+      setIsAutoScheduling(false);
+    }
+  };
+
+  const handleUpdateSessionMeta = async (
+    sessionId: string,
+    updates: { date?: string; time?: string; status?: SessionStatus }
+  ) => {
+    setSavingMetaId(sessionId);
+    try {
+      const res = await treasuryFetch<{ ok: boolean }>(
+        `/api/attendance/sessions/${encodeURIComponent(sessionId)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ action: "update_meta", ...updates }),
+        }
+      );
+      if (res?.ok) {
+        setEditingDateSessionId(null);
+        await refreshAttendanceData();
+        showToast(
+          "success",
+          updates.status
+            ? `Session marked ${updates.status}.`
+            : "Session date and time updated."
+        );
+      }
+    } catch (err: any) {
+      showToast("error", err?.message || "Failed to update session.");
+    } finally {
+      setSavingMetaId(null);
+    }
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    setDeletingId(sessionId);
+    try {
+      const res = await treasuryFetch<{ ok: boolean }>(
+        `/api/attendance/sessions/${encodeURIComponent(sessionId)}`,
+        { method: "DELETE" }
+      );
+      if (res?.ok) {
+        if (activeSessionId === sessionId) {
+          setActiveSessionId(null);
+          setIsDirty(false);
+        }
+        setConfirmDeleteId(null);
+        await refreshAttendanceData();
+        showToast("success", "Session and its linked attendance records were deleted.");
+      }
+    } catch (err: any) {
+      showToast("error", err?.message || "Failed to delete session.");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -252,216 +539,33 @@ export default function AdminAttendancePage() {
     }
   };
 
-  const handleSaveEditedDate = async (session: ScheduledClassSession) => {
-    if (!editDateValue) return;
-    try {
-      const updates: Record<string, any> = {
-        date: editDateValue,
-        updatedAt: serverTimestamp(),
-      };
-      if (editDateValue < todayStr && session.status === "upcoming") {
-        updates.status = "completed";
-      }
-      await updateDoc(doc(db, "sessions", session.id), updates);
-      setEditingDateSessionId(null);
-      setEditDateValue("");
-    } catch (err) {
-      console.error("Failed to update session date:", err);
-      alert("Failed to update session date.");
-    }
-  };
-
-  // Quick Action: Auto-Schedule Next 4 Friday Classes
-  const handleAutoScheduleNext4 = async () => {
-    if (!confirm("Automatically schedule the next 4 Friday classes based on the curriculum sequence?")) return;
-
-    try {
-      const scheduledLessonIds = new Set(sessions.map(s => s.lessonId));
-      const uncompletedLessons = ALL_ROBOTICS_LESSONS.filter(l => !scheduledLessonIds.has(l.id));
-
-      if (uncompletedLessons.length === 0) {
-        alert(`All ${ALL_ROBOTICS_LESSONS.length} curriculum classes are already scheduled!`);
-        return;
-      }
-
-      const classesToSchedule = uncompletedLessons.slice(0, 4);
-      const baseDate = new Date();
-
-      for (let i = 0; i < classesToSchedule.length; i++) {
-        const lesson = classesToSchedule[i];
-        const sessionDate = new Date();
-        const day = sessionDate.getDay();
-        const daysUntilFriday = (5 - day + 7) % 7 || 7;
-        sessionDate.setDate(baseDate.getDate() + daysUntilFriday + (i * 7));
-
-        const y = sessionDate.getFullYear();
-        const m = String(sessionDate.getMonth() + 1).padStart(2, '0');
-        const d = String(sessionDate.getDate()).padStart(2, '0');
-        const dateStr = `${y}-${m}-${d}`;
-
-        await addDoc(collection(db, "sessions"), {
-          lessonId: lesson.id,
-          lessonCode: lesson.code,
-          title: lesson.title,
-          courseTier: lesson.courseId,
-          date: dateStr,
-          time: "15:30",
-          durationMinutes: lesson.durationMinutes,
-          status: "upcoming",
-          instructor: "RoboBEE Faculty",
-          location: "RoboBEE Lab (Kids Den Int. Preschool)",
-          attendees: [],
-          createdAt: serverTimestamp()
-        });
-      }
-
-      alert("Successfully scheduled the next 4 Friday classes!");
-    } catch (err) {
-      console.error("Auto-schedule error:", err);
-      alert("Failed to auto-schedule sessions.");
-    }
-  };
-
-  // Open Attendance Roster for a Session
-  const handleOpenAttendance = (session: ScheduledClassSession) => {
-    setActiveAttendanceSession(session);
-    const uniqueCanonicalIds = resolveUniquePresentMemberIds(session.attendees, members);
-    setPresentMemberIds(new Set(uniqueCanonicalIds));
-
-    // If the session in Firestore had duplicate/legacy entries (e.g. uid + email), normalize it immediately
-    if ((session.attendees || []).length !== uniqueCanonicalIds.length && members.length > 0) {
-      saveSessionAttendance(
-        session.id,
-        {
-          lessonId: session.lessonId,
-          lessonCode: session.lessonCode,
-          title: session.title,
-          date: session.date,
-        },
-        uniqueCanonicalIds,
-        members
-      ).catch(() => {});
-    }
-  };
-
-  // Toggle Single Member Attendance (immediately syncs to Firestore so toggling Present <-> Absent stays 100% accurate)
-  const handleToggleMember = (memberId: string) => {
-    setPresentMemberIds(prev => {
-      const next = new Set(prev);
-      if (next.has(memberId)) next.delete(memberId);
-      else next.add(memberId);
-
-      if (activeAttendanceSession) {
-        const cleanArray = Array.from(next).filter(id => members.some(m => m.id === id));
-        saveSessionAttendance(
-          activeAttendanceSession.id,
-          {
-            lessonId: activeAttendanceSession.lessonId,
-            lessonCode: activeAttendanceSession.lessonCode,
-            title: activeAttendanceSession.title,
-            date: activeAttendanceSession.date,
-          },
-          cleanArray,
-          members
-        ).catch(err => console.error("Error syncing single member toggle:", err));
-      }
-
-      return next;
-    });
-  };
-
-  // Mark All Present / Absent
-  const handleMarkAll = (present: boolean) => {
-    const nextIds = present ? members.map(m => m.id) : [];
-    setPresentMemberIds(new Set(nextIds));
-    if (activeAttendanceSession) {
-      saveSessionAttendance(
-        activeAttendanceSession.id,
-        {
-          lessonId: activeAttendanceSession.lessonId,
-          lessonCode: activeAttendanceSession.lessonCode,
-          title: activeAttendanceSession.title,
-          date: activeAttendanceSession.date,
-        },
-        nextIds,
-        members
-      ).catch(err => console.error("Error syncing mark-all:", err));
-    }
-  };
-
-  // Save Attendance to Firestore
-  const handleSaveAttendance = async () => {
-    if (!activeAttendanceSession) return;
-    setIsSavingAttendance(true);
-
-    try {
-      const cleanIds = await saveSessionAttendance(
-        activeAttendanceSession.id,
-        {
-          lessonId: activeAttendanceSession.lessonId,
-          lessonCode: activeAttendanceSession.lessonCode,
-          title: activeAttendanceSession.title,
-          date: activeAttendanceSession.date
-        },
-        Array.from(presentMemberIds),
-        members
-      );
-
-      setPresentMemberIds(new Set(cleanIds));
-      alert(`Attendance saved: ${cleanIds.length} of ${members.length} members marked present.`);
-      setActiveAttendanceSession(null);
-    } catch (error) {
-      console.error("Error saving attendance:", error);
-      alert("Failed to save attendance.");
-    } finally {
-      setIsSavingAttendance(false);
-    }
-  };
-
-  // Update Status of Session
-  const handleUpdateStatus = async (sessionId: string, newStatus: 'upcoming' | 'active' | 'completed') => {
-    try {
-      await updateDoc(doc(db, "sessions", sessionId), { status: newStatus });
-    } catch (e) {
-      console.error("Error updating status:", e);
-    }
-  };
-
-  // Delete Session
-  const handleDeleteSession = async (sessionId: string) => {
-    if (!confirm("Are you sure you want to delete this scheduled session? This will remove associated attendance records.")) return;
-    try {
-      await deleteDoc(doc(db, "sessions", sessionId));
-      if (activeAttendanceSession?.id === sessionId) setActiveAttendanceSession(null);
-    } catch (error) {
-      console.error("Error deleting session:", error);
-    }
-  };
-
-  // Open Projector View for a Lesson
   const handleLaunchProjector = (lessonId?: string) => {
     if (!lessonId) return;
     const lesson = getLessonById(lessonId);
     if (lesson) setProjectorLesson(lesson);
   };
 
+  // Matrix rows
+  const matrixPeople = useMemo(() => {
+    const base = includeAdminsInMatrix ? [...students, ...admins] : students;
+    const q = matrixSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.username.toLowerCase().includes(q) ||
+        m.email.toLowerCase().includes(q)
+    );
+  }, [includeAdminsInMatrix, students, admins, matrixSearch]);
+
   if (!canAccess) {
     return (
-      <div style={{ padding: '3rem', textAlign: 'center', color: '#ef4444' }}>
+      <div style={{ padding: "3rem", textAlign: "center", color: "#991b1b" }}>
         <h2>Permission Denied</h2>
         <p>You need Administrator or Attendance Management privileges to access this area.</p>
       </div>
     );
   }
-
-  // Filter members in roster panel
-  const filteredMembers = members.filter(m => {
-    if (!memberSearchQuery) return true;
-    const q = memberSearchQuery.toLowerCase();
-    return (m.name && m.name.toLowerCase().includes(q)) || 
-           (m.username && m.username.toLowerCase().includes(q)) ||
-           (m.email && m.email.toLowerCase().includes(q));
-  });
 
   return (
     <div className={styles.container}>
@@ -469,23 +573,23 @@ export default function AdminAttendancePage() {
       <div className={styles.header}>
         <div>
           <h1 className={styles.title}>
-            <Calendar size={28} color="#9c6f18" />
-            Class Schedule &amp; Attendance Command
+            <Calendar size={26} color="#9c6f18" />
+            Class Schedule &amp; Attendance
           </h1>
           <p className={styles.subtitle}>
-            Seamlessly connect the RoboBEE {ALL_ROBOTICS_LESSONS.length}-lesson curriculum with scheduled or past lab sessions.
-            Record attendance for earlier classes, monitor completed classes, and unlock slides right after class.
+            Schedule robotics sessions, track student attendance cleanly (Present, Late, Excused, Absent), and unlock lesson slides right after class.
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <div className={styles.headerActions}>
           <button
+            type="button"
             onClick={handleAutoScheduleNext4}
+            disabled={isAutoScheduling}
             className={styles.projectorBtn}
-            title="Automatically schedule next 4 Friday classes"
           >
-            <Sparkles size={16} color="#9c6f18" />
-            Auto-Schedule Next 4 Fridays
+            <Sparkles size={15} color="#9c6f18" />
+            {isAutoScheduling ? "Scheduling..." : "Auto-Schedule Next 4 Fridays"}
           </button>
           <button
             type="button"
@@ -494,788 +598,944 @@ export default function AdminAttendancePage() {
             aria-expanded={isScheduleOpen}
             aria-controls="class-schedule-form"
           >
-            <Plus size={16} />
-            {isScheduleOpen ? "Close scheduler" : "Schedule class"}
+            <Plus size={15} />
+            {isScheduleOpen ? "Close Scheduler" : "Schedule Class"}
           </button>
         </div>
       </div>
 
+      {/* Inline Toast */}
+      {toast && (
+        <div
+          role="status"
+          className={`${styles.toast} ${toast.type === "success" ? styles.toastSuccess : styles.toastError}`}
+        >
+          <span>{toast.text}</span>
+          <button
+            type="button"
+            className={styles.toastClose}
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+          >
+            &times;
+          </button>
+        </div>
+      )}
+
       {/* Tabs */}
       <div className={styles.tabsBar}>
         <button
-          onClick={() => setActiveTab('sessions')}
-          className={`${styles.tabBtn} ${activeTab === 'sessions' ? styles.tabBtnActive : ''}`}
+          type="button"
+          onClick={() => setActiveTab("sessions")}
+          className={`${styles.tabBtn} ${activeTab === "sessions" ? styles.tabBtnActive : ""}`}
         >
-          <Calendar size={16} />
-          Class Schedule &amp; Sessions ({sessions.length})
+          <Calendar size={15} />
+          Class Sessions ({sessions.length})
         </button>
         <button
-          onClick={() => setActiveTab('matrix')}
-          className={`${styles.tabBtn} ${activeTab === 'matrix' ? styles.tabBtnActive : ''}`}
+          type="button"
+          onClick={() => setActiveTab("matrix")}
+          className={`${styles.tabBtn} ${activeTab === "matrix" ? styles.tabBtnActive : ""}`}
         >
-          <Users size={16} />
-          Student Attendance Matrix ({members.length} Enrolled)
+          <Users size={15} />
+          Attendance Matrix ({students.length} Students)
         </button>
       </div>
 
-      {/* TAB 1: SCHEDULE & SESSIONS */}
-      {activeTab === 'sessions' && (
+      {/* TAB 1: SESSIONS */}
+      {activeTab === "sessions" && (
         <>
-          {/* Progression Spotlights: Live Session, Up Next, Completed Count */}
+          {/* 3-Column KPI Spotlight Row */}
           <div className={styles.spotlightRow}>
-            {/* 1. Live Class in Session */}
+            {/* Card 1: Live Session */}
             {progression.activeSession ? (
               <div className={`${styles.spotlightCard} ${styles.spotlightActive}`}>
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                  <div className={styles.spotlightTop}>
                     <span className={styles.badgeLive}>
                       <span className={styles.livePulseDot} />
-                      Class in Progress
+                      Live in Session
                     </span>
-                    <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                      {progression.activeSession.time || '15:30'}
+                    <span className={styles.spotlightDateChip}>
+                      <Clock size={12} /> {progression.activeSession.time || "15:30"}
                     </span>
                   </div>
-                  <div className={styles.lessonTag}>{progression.activeSession.lessonCode}</div>
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', margin: '0.2rem 0 0.5rem 0' }}>
-                    {progression.activeSession.title}
-                  </h3>
-                  <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
-                    📍 {progression.activeSession.location}
+                  <div style={{ marginTop: "0.55rem" }}>
+                    <span className={styles.lessonTag}>{progression.activeSession.lessonCode}</span>
                   </div>
+                  <h3 className={styles.spotlightTitle}>{progression.activeSession.title}</h3>
+                  <p className={styles.spotlightDesc}>
+                    {progression.activeSession.location || "RoboBee Lab"}
+                  </p>
                 </div>
 
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <div className={styles.spotlightFooterActions}>
                   <button
+                    type="button"
                     onClick={() => handleOpenAttendance(progression.activeSession!)}
                     className={styles.takeBtn}
-                    style={{ flex: 1 }}
+                    style={{ flex: 1, justifyContent: "center" }}
                   >
-                    <Users size={16} />
-                    Take Attendance ({resolveUniquePresentMemberIds(progression.activeSession.attendees, members).length} / {members.length})
+                    <Users size={15} />
+                    Take Attendance
                   </button>
                   {progression.activeSession.lessonId && (
                     <button
+                      type="button"
                       onClick={() => handleLaunchProjector(progression.activeSession!.lessonId)}
                       className={styles.projectorBtn}
                     >
-                      <Tv size={16} />
-                      Projector
+                      <Tv size={14} /> Slides
                     </button>
                   )}
                   <button
-                    onClick={() => handleUpdateStatus(progression.activeSession!.id, 'completed')}
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSessionMeta(progression.activeSession!.id, {
+                        status: "completed",
+                      })
+                    }
                     className={styles.statusToggleBtn}
                   >
-                    End Session
+                    Complete
                   </button>
                 </div>
               </div>
             ) : (
               <div className={styles.spotlightCard}>
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '0.5rem' }}>
-                    <Clock size={16} />
-                    Lab Status
+                  <div className={styles.spotlightTop}>
+                    <span className={styles.attendanceBoxLabel}>Lab Status</span>
                   </div>
-                  <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                    No Active Class Currently Running
-                  </h3>
-                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginTop: '0.35rem' }}>
-                    Start an upcoming class session below when students enter the lab to enable live attendance check-ins.
+                  <h3 className={styles.spotlightTitle}>No Live Class Running</h3>
+                  <p className={styles.spotlightDesc}>
+                    Click <strong>Start</strong> on an upcoming session to open live student self check-in.
                   </p>
                 </div>
               </div>
             )}
 
-            {/* 2. Up Next / Next Class Scheduled */}
+            {/* Card 2: Next Scheduled Class */}
             <div className={styles.spotlightCard}>
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                <div className={styles.spotlightTop}>
                   <span className={styles.badgeUpcoming}>
-                    <Clock size={14} />
-                    Next Scheduled Class
+                    <Clock size={12} /> Next Scheduled
                   </span>
                   {progression.nextSession && (
-                    <span style={{ fontSize: '0.8rem', color: '#9c6f18', fontWeight: 700 }}>
-                      📅 {progression.nextSession.date}
+                    <span className={styles.spotlightDateChip}>
+                      <Calendar size={12} /> {progression.nextSession.date}
                     </span>
                   )}
                 </div>
 
                 {progression.nextSession ? (
                   <>
-                    <div className={styles.lessonTag}>{progression.nextSession.lessonCode}</div>
-                    <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', margin: '0.2rem 0 0.5rem 0' }}>
-                      {progression.nextSession.title}
-                    </h3>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '1rem', lineHeight: '1.4' }}>
-                      {getLessonForSession(progression.nextSession)?.promise || "Integrated robotics class session."}
+                    <div style={{ marginTop: "0.55rem" }}>
+                      <span className={styles.lessonTag}>{progression.nextSession.lessonCode}</span>
+                    </div>
+                    <h3 className={styles.spotlightTitle}>{progression.nextSession.title}</h3>
+                    <p className={styles.spotlightDesc}>
+                      {getLessonForSession(progression.nextSession)?.promise ||
+                        "Scheduled robotics lab session."}
                     </p>
                   </>
                 ) : (
                   <>
-                    <div className={styles.lessonTag}>{progression.suggestedNextLesson.code}</div>
-                    <h3 style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                      Next Up in Syllabus: {progression.suggestedNextLesson.title}
+                    <div style={{ marginTop: "0.55rem" }}>
+                      <span className={styles.lessonTag}>
+                        {progression.suggestedNextLesson.code}
+                      </span>
+                    </div>
+                    <h3 className={styles.spotlightTitle}>
+                      {progression.suggestedNextLesson.title}
                     </h3>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginTop: '0.35rem', marginBottom: '1rem' }}>
-                      No future session scheduled yet. Use the scheduler below to lock in the next class!
+                    <p className={styles.spotlightDesc}>
+                      Next lesson in sequence — schedule a date when ready.
                     </p>
                   </>
                 )}
               </div>
 
               {progression.nextSession && (
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <div className={styles.spotlightFooterActions}>
                   <button
-                    onClick={() => handleUpdateStatus(progression.nextSession!.id, 'active')}
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSessionMeta(progression.nextSession!.id, { status: "active" })
+                    }
                     className={styles.takeBtn}
-                    style={{ flex: 1 }}
+                    style={{ flex: 1, justifyContent: "center" }}
                   >
-                    <Play size={14} />
-                    Start Live Session
+                    <Play size={14} /> Start Live Class
                   </button>
                   {progression.nextSession.lessonId && (
                     <button
+                      type="button"
                       onClick={() => handleLaunchProjector(progression.nextSession!.lessonId)}
                       className={styles.projectorBtn}
                     >
-                      <Tv size={14} />
-                      Slides
+                      <Tv size={14} /> Slides
                     </button>
                   )}
                 </div>
               )}
             </div>
 
-            {/* 3. Completed Classes Summary ("Taken Away") */}
+            {/* Card 3: Curriculum & Attendance Summary */}
             <div className={styles.spotlightCard}>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#10b981', fontSize: '0.85rem', marginBottom: '0.75rem' }}>
-                  <CheckCircle size={16} />
-                  Curriculum Progress
+                <div className={styles.spotlightTop}>
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "0.35rem",
+                      color: "#059669",
+                      fontSize: "0.75rem",
+                      fontWeight: 800,
+                      textTransform: "uppercase",
+                      letterSpacing: "0.04em",
+                    }}
+                  >
+                    <CheckCircle size={14} /> Curriculum Progress
+                  </span>
+                  {avgStudentAttendancePct !== null && (
+                    <span className={`${styles.summaryPill} ${styles.pillPresent}`}>
+                      {avgStudentAttendancePct}% Avg Attendance
+                    </span>
+                  )}
                 </div>
-                <div style={{ fontSize: '2rem', fontWeight: 900, color: 'var(--text-primary)' }}>
-                  {progression.completedSessions.length} / {ALL_ROBOTICS_LESSONS.length}
-                </div>
-                <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
-                  Classes Conducted &amp; Attendance Recorded
-                </div>
-                {progression.lastCompletedSession && (
-                  <div style={{ marginTop: '0.85rem', padding: '0.65rem 0.85rem', background: 'rgba(255, 255, 255, 0.04)', borderRadius: '6px', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                    <strong>Last Completed:</strong> {progression.lastCompletedSession.lessonCode} &bull; {progression.lastCompletedSession.date}
+
+                <div style={{ marginTop: "0.55rem" }}>
+                  <div className={styles.spotlightBigNum}>
+                    {progression.completedSessions.length} / {ALL_ROBOTICS_LESSONS.length}
                   </div>
-                )}
+                  <p className={styles.spotlightDesc} style={{ marginTop: "0.3rem" }}>
+                    Completed classes across {students.length} enrolled students.
+                  </p>
+                </div>
               </div>
+
+              {progression.lastCompletedSession && (
+                <div
+                  style={{
+                    padding: "0.55rem 0.75rem",
+                    background: "#faf7f2",
+                    border: "1px solid #ece4d9",
+                    borderRadius: "8px",
+                    fontSize: "0.8rem",
+                    color: "#5c5047",
+                  }}
+                >
+                  <strong>Last Completed:</strong> {progression.lastCompletedSession.lessonCode} &bull;{" "}
+                  {progression.lastCompletedSession.date}
+                </div>
+              )}
             </div>
           </div>
 
-          <div className={activeAttendanceSession ? styles.layoutGridSplit : styles.layoutGrid}>
-            {/* Left Column: Schedule New Class Form + Scheduled Sessions List */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
-              
-              {/* Form: Schedule Class Linked to Curriculum */}
-              {isScheduleOpen && <div id="class-schedule-form" className={styles.formCard}>
-                <h2 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <Plus size={18} color="#9c6f18" />
-                  Schedule a Class from Curriculum
-                </h2>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '1rem' }}>
-                  Schedule an upcoming class OR choose an earlier date if the class was already held physically.
-                </p>
+          {/* Collapsible Schedule Class Form */}
+          {isScheduleOpen && (
+            <div id="class-schedule-form" className={styles.formCard}>
+              <h2
+                style={{
+                  fontSize: "1.18rem",
+                  fontWeight: 800,
+                  color: "#231917",
+                  margin: "0 0 0.3rem",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "0.45rem",
+                }}
+              >
+                <Plus size={18} color="#9c6f18" />
+                Schedule a Class from Curriculum
+              </h2>
+              <p className={styles.spotlightDesc} style={{ marginBottom: "1rem" }}>
+                Pick an upcoming date or backdate a class that already took place in the lab.
+              </p>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', marginBottom: '1rem' }}>
-                  {[
-                    {
-                      label: "Last Friday",
-                      date: getRelativePastFriday(0),
-                      status: "completed" as const,
-                    },
-                    {
-                      label: "Yesterday",
-                      date: (() => {
-                        const d = new Date();
-                        d.setDate(d.getDate() - 1);
-                        return formatLocalDate(d);
-                      })(),
-                      status: "completed" as const,
-                    },
-                    {
-                      label: "Today",
-                      date: todayStr,
-                      status: "active" as const,
-                    },
-                    {
-                      label: "Next Friday",
-                      date: getDefaultNextClassDate().dateStr,
-                      status: "upcoming" as const,
-                    },
-                  ].map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => {
-                        setNewDate(preset.date);
-                        setNewStatus(preset.status);
-                      }}
-                      className={styles.statusToggleBtn}
-                      style={{
-                        borderColor: newDate === preset.date ? "#9c6f18" : undefined,
-                        fontWeight: 700,
-                      }}
-                    >
-                      {preset.label} ({preset.date})
-                    </button>
-                  ))}
+              <div className={styles.presetRow}>
+                {[
+                  {
+                    label: "Last Friday",
+                    date: getRelativePastFriday(0),
+                    status: "completed" as SessionStatus,
+                  },
+                  {
+                    label: "Yesterday",
+                    date: (() => {
+                      const d = new Date();
+                      d.setDate(d.getDate() - 1);
+                      return formatLocalDate(d);
+                    })(),
+                    status: "completed" as SessionStatus,
+                  },
+                  { label: "Today", date: todayStr, status: "active" as SessionStatus },
+                  {
+                    label: "Next Friday",
+                    date: getDefaultNextClassDate().dateStr,
+                    status: "upcoming" as SessionStatus,
+                  },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setNewDate(preset.date);
+                      setNewStatus(preset.status);
+                    }}
+                    className={`${styles.presetBtn} ${newDate === preset.date ? styles.presetBtnActive : ""}`}
+                  >
+                    {preset.label} ({preset.date})
+                  </button>
+                ))}
+              </div>
+
+              <form onSubmit={handleScheduleClass}>
+                <div className={styles.inputGroup}>
+                  <label htmlFor="schedule-lesson-select" className={styles.inputLabel}>
+                    Select Curriculum Lesson
+                  </label>
+                  <select
+                    id="schedule-lesson-select"
+                    value={selectedLessonId}
+                    onChange={(e) => setSelectedLessonId(e.target.value)}
+                    className={styles.inputField}
+                  >
+                    {COURSE_SPACES.map((cs) => {
+                      const tierLessons = ALL_ROBOTICS_LESSONS.filter(
+                        (l) => l.courseId === cs.id
+                      );
+                      return (
+                        <optgroup
+                          key={cs.id}
+                          label={`${cs.title} (${tierLessons.length} Classes)`}
+                        >
+                          {tierLessons.map((lesson) => (
+                            <option key={lesson.id} value={lesson.id}>
+                              {lesson.code}: {lesson.title} ({lesson.durationMinutes}m)
+                            </option>
+                          ))}
+                        </optgroup>
+                      );
+                    })}
+                    <option value="custom">Custom Workshop / Special Session</option>
+                  </select>
                 </div>
 
-                <form onSubmit={handleScheduleClass}>
+                {selectedLessonId === "custom" && (
                   <div className={styles.inputGroup}>
-                    <label className={styles.inputLabel}>Select Curriculum Lesson</label>
+                    <label htmlFor="schedule-custom-title" className={styles.inputLabel}>
+                      Custom Session Title
+                    </label>
+                    <input
+                      id="schedule-custom-title"
+                      type="text"
+                      required
+                      value={customTitle}
+                      onChange={(e) => setCustomTitle(e.target.value)}
+                      placeholder="e.g. Robot Challenge Mock Round"
+                      className={styles.inputField}
+                    />
+                  </div>
+                )}
+
+                {currentSelectedLesson && (
+                  <div className={styles.lessonPreview}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "0.4rem",
+                        marginBottom: "0.25rem",
+                      }}
+                    >
+                      <span style={{ fontWeight: 800, color: "#7c5611", fontSize: "0.86rem" }}>
+                        {currentSelectedLesson.code} &bull; {currentSelectedLesson.title}
+                      </span>
+                      <span style={{ fontSize: "0.78rem", color: "#64584f", fontWeight: 600 }}>
+                        {currentSelectedLesson.durationMinutes} min
+                      </span>
+                    </div>
+                    <p style={{ fontSize: "0.82rem", color: "#5c5047", margin: 0, lineHeight: 1.4 }}>
+                      {currentSelectedLesson.promise}
+                    </p>
+                  </div>
+                )}
+
+                <div className={styles.formGrid}>
+                  <div>
+                    <label htmlFor="schedule-date" className={styles.inputLabel}>
+                      Date (Past or Future)
+                    </label>
+                    <input
+                      id="schedule-date"
+                      type="date"
+                      required
+                      value={newDate}
+                      onChange={(e) => handleDateInputChange(e.target.value)}
+                      className={styles.inputField}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="schedule-time" className={styles.inputLabel}>
+                      Time
+                    </label>
+                    <input
+                      id="schedule-time"
+                      type="time"
+                      required
+                      value={newTime}
+                      onChange={(e) => setNewTime(e.target.value)}
+                      className={styles.inputField}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="schedule-status" className={styles.inputLabel}>
+                      Session Status
+                    </label>
                     <select
-                      value={selectedLessonId}
-                      onChange={e => setSelectedLessonId(e.target.value)}
+                      id="schedule-status"
+                      value={newStatus}
+                      onChange={(e) => setNewStatus(e.target.value as SessionStatus)}
                       className={styles.inputField}
                     >
-                      {COURSE_SPACES.map(cs => {
-                        const tierLessons = ALL_ROBOTICS_LESSONS.filter(l => l.courseId === cs.id);
-                        return (
-                          <optgroup key={cs.id} label={`${cs.title} (${tierLessons.length} Classes)`}>
-                            {tierLessons.map(lesson => (
-                              <option key={lesson.id} value={lesson.id}>
-                                {lesson.code}: {lesson.title} ({lesson.durationMinutes}m)
-                              </option>
-                            ))}
-                          </optgroup>
-                        );
-                      })}
-                      <option value="custom">★ Custom Workshop / Hackathon / Special Session</option>
+                      <option value="upcoming">Upcoming (Scheduled)</option>
+                      <option value="active">Active (Live Now)</option>
+                      <option value="completed">Completed (Already Held)</option>
                     </select>
                   </div>
 
-                  {/* If Custom Session */}
-                  {selectedLessonId === "custom" && (
-                    <div className={styles.inputGroup}>
-                      <label className={styles.inputLabel}>Custom Session Title</label>
-                      <input
-                        type="text"
-                        required
-                        value={customTitle}
-                        onChange={e => setCustomTitle(e.target.value)}
-                        placeholder="e.g. National Robotics Olympiad Mock Tournament"
-                        className={styles.inputField}
-                      />
-                    </div>
-                  )}
-
-                  {/* Selected Lesson Preview Pill */}
-                  {currentSelectedLesson && (
-                    <div style={{ padding: '0.85rem 1rem', background: 'rgba(107, 15, 36, 0.25)', border: '1px solid rgba(245, 184, 0, 0.3)', borderRadius: '8px', marginBottom: '1.25rem' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
-                        <span style={{ fontWeight: 800, color: '#9c6f18', fontSize: '0.85rem' }}>
-                          {currentSelectedLesson.code} &bull; {currentSelectedLesson.title}
-                        </span>
-                        <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                          ⏱ {currentSelectedLesson.durationMinutes} Minutes
-                        </span>
-                      </div>
-                      <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: '0.25rem 0 0.5rem 0', lineHeight: '1.4' }}>
-                        {currentSelectedLesson.promise}
-                      </p>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                        Hardware Pack: {currentSelectedLesson.physicalBuildPack?.verifiedBoardAndModules.slice(0, 3).join(', ')}...
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Date, Time, Status, Location Row */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
-                    <div className={styles.inputGroup} style={{ marginBottom: 0 }}>
-                      <label className={styles.inputLabel}>Date (Past or Future)</label>
-                      <input
-                        type="date"
-                        required
-                        value={newDate}
-                        onChange={e => handleDateInputChange(e.target.value)}
-                        className={styles.inputField}
-                      />
-                    </div>
-
-                    <div className={styles.inputGroup} style={{ marginBottom: 0 }}>
-                      <label className={styles.inputLabel}>Time</label>
-                      <input
-                        type="time"
-                        required
-                        value={newTime}
-                        onChange={e => setNewTime(e.target.value)}
-                        className={styles.inputField}
-                      />
-                    </div>
-
-                    <div className={styles.inputGroup} style={{ marginBottom: 0 }}>
-                      <label className={styles.inputLabel}>Session Status</label>
-                      <select
-                        value={newStatus}
-                        onChange={(e) => setNewStatus(e.target.value as 'upcoming' | 'active' | 'completed')}
-                        className={styles.inputField}
-                      >
-                        <option value="upcoming">Upcoming (Scheduled)</option>
-                        <option value="active">Active (Live Now)</option>
-                        <option value="completed">Completed (Already Held)</option>
-                      </select>
-                    </div>
-
-                    <div className={styles.inputGroup} style={{ marginBottom: 0 }}>
-                      <label className={styles.inputLabel}>Location / Room</label>
-                      <input
-                        type="text"
-                        value={location}
-                        onChange={e => setLocation(e.target.value)}
-                        className={styles.inputField}
-                      />
-                    </div>
+                  <div>
+                    <label htmlFor="schedule-location" className={styles.inputLabel}>
+                      Location / Room
+                    </label>
+                    <input
+                      id="schedule-location"
+                      type="text"
+                      value={location}
+                      onChange={(e) => setLocation(e.target.value)}
+                      className={styles.inputField}
+                    />
                   </div>
+                </div>
 
-                  {newDate && newDate < todayStr && (
-                    <div
-                      style={{
-                        padding: "0.7rem 0.95rem",
-                        borderRadius: "8px",
-                        background: "rgba(16, 185, 129, 0.1)",
-                        border: "1px solid rgba(16, 185, 129, 0.35)",
-                        color: "#065f46",
-                        fontSize: "0.82rem",
-                        fontWeight: 600,
-                        marginBottom: "1rem",
-                      }}
-                    >
-                      Earlier date selected ({newDate}) — this session will save as <strong>Completed</strong> and immediately open the attendance checklist so you can mark who attended.
-                    </div>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={isCreating}
-                    className={styles.takeBtn}
-                    style={{ width: '100%', justifyContent: 'center', padding: '0.8rem', fontSize: '0.95rem' }}
+                {newDate && newDate < todayStr && (
+                  <div
+                    style={{
+                      padding: "0.65rem 0.9rem",
+                      borderRadius: "8px",
+                      background: "#ecfdf5",
+                      border: "1px solid #a7f3d0",
+                      color: "#065f46",
+                      fontSize: "0.82rem",
+                      fontWeight: 600,
+                      marginBottom: "1rem",
+                    }}
                   >
-                    {isCreating
-                      ? "Saving Session..."
-                      : newStatus === "completed" || newDate <= todayStr
-                      ? "+ Record Session & Open Attendance"
-                      : "+ Schedule Class Session"}
-                  </button>
-                </form>
-              </div>}
-
-              {/* Scheduled Sessions List */}
-              <div>
-                <h2 style={{ fontSize: '1.3rem', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <Calendar size={18} color="#9c6f18" />
-                  All Scheduled Sessions ({sessions.length})
-                </h2>
-
-                {sessions.length === 0 ? (
-                  <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)', background: 'var(--bg-secondary)', borderRadius: '12px' }}>
-                    No sessions scheduled yet. Use the form above or click "Auto-Schedule Next 4 Fridays".
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                    {sessions.map(session => {
-                      const isActive = session.status === 'active';
-                      const isCompleted = session.status === 'completed';
-                      const isSelected = activeAttendanceSession?.id === session.id;
-                      const attendanceCount = resolveUniquePresentMemberIds(session.attendees, members).length;
-
-                      return (
-                        <div
-                          key={session.id}
-                          className={`${styles.sessionCard} ${isActive ? styles.sessionActive : ''}`}
-                          style={{
-                            border: isSelected ? '1px solid #9c6f18' : undefined
-                          }}
-                        >
-                          <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
-                              <span className={styles.lessonTag}>{session.lessonCode}</span>
-                              <span style={{
-                                fontSize: '0.75rem',
-                                fontWeight: 800,
-                                textTransform: 'uppercase',
-                                padding: '0.2rem 0.5rem',
-                                borderRadius: '4px',
-                                background: isActive ? 'rgba(239, 68, 68, 0.2)' : isCompleted ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 184, 0, 0.15)',
-                                color: isActive ? '#ef4444' : isCompleted ? '#10b981' : '#9c6f18'
-                              }}>
-                                {session.status}
-                              </span>
-                            </div>
-
-                            <div className={styles.sessionTitle}>{session.title}</div>
-                            <div className={styles.sessionDate}>
-                              <span>📅 {session.date}</span>
-                              <span>&bull;</span>
-                              <span>⏱ {session.time || '15:30'} ({session.durationMinutes}m)</span>
-                              <span>&bull;</span>
-                              <span style={{ color: attendanceCount > 0 ? '#10b981' : 'var(--text-secondary)' }}>
-                                👥 {attendanceCount} / {members.length} Present
-                              </span>
-                            </div>
-
-                            {editingDateSessionId === session.id && (
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.6rem', flexWrap: 'wrap' }}>
-                                <input
-                                  type="date"
-                                  value={editDateValue}
-                                  onChange={(e) => setEditDateValue(e.target.value)}
-                                  className={styles.inputField}
-                                  style={{ width: 'auto', padding: '0.35rem 0.6rem', fontSize: '0.82rem' }}
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleSaveEditedDate(session)}
-                                  className={styles.takeBtn}
-                                  style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
-                                >
-                                  Save Date
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingDateSessionId(null);
-                                    setEditDateValue("");
-                                  }}
-                                  className={styles.statusToggleBtn}
-                                  style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem' }}
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            )}
-                          </div>
-
-                          <div className={styles.sessionActions}>
-                            {/* Attendance Trigger */}
-                            <button
-                              onClick={() => handleOpenAttendance(session)}
-                              className={styles.takeBtn}
-                            >
-                              <Users size={14} />
-                              {attendanceCount > 0 ? 'Edit Attendance' : 'Take Attendance'}
-                            </button>
-
-                            {/* Quick Change Date (supports backdating existing sessions) */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingDateSessionId(session.id);
-                                setEditDateValue(session.date || todayStr);
-                              }}
-                              className={styles.statusToggleBtn}
-                              title="Change class date (earlier or later)"
-                            >
-                              Change Date
-                            </button>
-
-                            {/* Quick Class Unlock Toggle + Projector Trigger */}
-                            {session.lessonId && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    toggleClassUnlock(
-                                      session.lessonId,
-                                      unlockedClassIds,
-                                      userData?.name || "Mahir Rahman"
-                                    )
-                                  }
-                                  className={styles.statusToggleBtn}
-                                  style={{
-                                    color: unlockedClassIds.includes(session.lessonId) ? '#15803d' : '#9c6f18',
-                                    borderColor: unlockedClassIds.includes(session.lessonId)
-                                      ? 'rgba(21, 128, 61, 0.45)'
-                                      : 'rgba(156, 111, 24, 0.45)',
-                                  }}
-                                  title={
-                                    unlockedClassIds.includes(session.lessonId)
-                                      ? "Slides unlocked for members (click to lock)"
-                                      : "Unlock these class slides for authorized members"
-                                  }
-                                >
-                                  {unlockedClassIds.includes(session.lessonId) ? (
-                                    <>
-                                      <Unlock size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 4 }} />
-                                      Slides Open ✓
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Lock size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 4 }} />
-                                      Unlock Slides
-                                    </>
-                                  )}
-                                </button>
-                                <button
-                                  onClick={() => handleLaunchProjector(session.lessonId)}
-                                  className={styles.projectorBtn}
-                                  title="Open Fullscreen Projector Slides"
-                                >
-                                  <Tv size={14} />
-                                  Slides
-                                </button>
-                              </>
-                            )}
-
-                            {/* Status Toggles */}
-                            {session.status === 'upcoming' && (
-                              <button
-                                onClick={() => handleUpdateStatus(session.id, 'active')}
-                                className={styles.statusToggleBtn}
-                                title="Set class to live in session"
-                              >
-                                Start
-                              </button>
-                            )}
-                            {session.status === 'active' && (
-                              <button
-                                onClick={() => handleUpdateStatus(session.id, 'completed')}
-                                className={styles.statusToggleBtn}
-                                style={{ color: '#10b981', borderColor: 'rgba(16, 185, 129, 0.4)' }}
-                                title="Mark class completed"
-                              >
-                                Complete
-                              </button>
-                            )}
-                            {session.status === 'completed' && (
-                              <button
-                                onClick={() => handleUpdateStatus(session.id, 'upcoming')}
-                                className={styles.statusToggleBtn}
-                                title="Reopen session"
-                              >
-                                Reopen
-                              </button>
-                            )}
-
-                            {/* Delete */}
-                            <button
-                              onClick={() => handleDeleteSession(session.id)}
-                              className={styles.delBtn}
-                              title="Delete Session"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                    Earlier date selected ({newDate}) — this session saves as{" "}
+                    <strong>Completed</strong> and opens the attendance drawer right away.
                   </div>
                 )}
+
+                <button
+                  type="submit"
+                  disabled={isCreating}
+                  className={styles.takeBtn}
+                  style={{ width: "100%", justifyContent: "center", padding: "0.78rem" }}
+                >
+                  {isCreating
+                    ? "Saving Session..."
+                    : newStatus === "completed" || newDate <= todayStr
+                    ? "+ Record Session & Open Attendance"
+                    : "+ Schedule Class Session"}
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* Sessions Filter Bar & Full-Width Card List */}
+          <div className={styles.listHeaderRow}>
+            <h2 className={styles.sectionHeading}>
+              <Calendar size={18} color="#9c6f18" />
+              All Scheduled Sessions ({visibleSessions.length})
+            </h2>
+
+            <div className={styles.filterBar}>
+              {(["all", "active", "upcoming", "completed"] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`${styles.filterPill} ${statusFilter === st ? styles.filterPillActive : ""}`}
+                >
+                  {st === "all"
+                    ? "All"
+                    : st === "active"
+                    ? "Live"
+                    : st === "upcoming"
+                    ? "Upcoming"
+                    : "Completed"}
+                </button>
+              ))}
+
+              <div className={styles.searchWrap}>
+                <Search
+                  size={14}
+                  color="#7c6f64"
+                  style={{
+                    position: "absolute",
+                    left: "0.75rem",
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    pointerEvents: "none",
+                  }}
+                />
+                <input
+                  type="text"
+                  value={sessionSearch}
+                  onChange={(e) => setSessionSearch(e.target.value)}
+                  placeholder="Search class or date..."
+                  className={styles.inputField}
+                  style={{ paddingLeft: "2.15rem", paddingTop: "0.45rem", paddingBottom: "0.45rem" }}
+                />
               </div>
             </div>
+          </div>
 
-            {/* Right Column: Attendance Roster Drawer (When taking attendance) */}
-            {activeAttendanceSession && (
-              <div className={styles.rosterPanel}>
-                <div className={styles.rosterHeader}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.2rem' }}>
-                      <span className={styles.lessonTag}>{activeAttendanceSession.lessonCode}</span>
-                      <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{activeAttendanceSession.date}</span>
-                    </div>
-                    <h2 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                      {activeAttendanceSession.title}
-                    </h2>
-                    <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
-                      Present: <strong style={{ color: '#10b981' }}>{presentMemberIds.size}</strong> of {members.length} members
-                    </div>
-                  </div>
+          {loading ? (
+            <div className={styles.emptyState}>Loading class sessions and student roster...</div>
+          ) : visibleSessions.length === 0 ? (
+            <div className={styles.emptyState}>
+              No matching sessions found. Click <strong>Schedule Class</strong> or{" "}
+              <strong>Auto-Schedule Next 4 Fridays</strong> to add one.
+            </div>
+          ) : (
+            <div className={styles.sessionList}>
+              {visibleSessions.map((session) => {
+                const isActive = session.status === "active";
+                const isCompleted = session.status === "completed";
+                const isSelected = activeSessionId === session.id;
+                const summary = computeSessionAttendanceSummary(session, students);
+                const attendedCount = summary.present + summary.late;
+                const pct =
+                  summary.totalStudents > 0
+                    ? Math.round((attendedCount / summary.totalStudents) * 100)
+                    : 0;
+                const slidesOpen = Boolean(
+                  session.lessonId && unlockedClassIds.includes(session.lessonId)
+                );
 
-                  <button
-                    onClick={() => setActiveAttendanceSession(null)}
-                    style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', fontSize: '1.5rem', cursor: 'pointer' }}
+                return (
+                  <div
+                    key={session.id}
+                    className={`${styles.sessionCard} ${isActive ? styles.sessionActive : ""} ${
+                      isSelected ? styles.sessionSelected : ""
+                    }`}
                   >
-                    &times;
-                  </button>
-                </div>
-
-                {/* Batch Actions & Search */}
-                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
-                  <button
-                    onClick={() => handleMarkAll(true)}
-                    style={{ flex: 1, padding: '0.5rem', background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer' }}
-                  >
-                    Mark All Present
-                  </button>
-                  <button
-                    onClick={() => handleMarkAll(false)}
-                    style={{ flex: 1, padding: '0.5rem', background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer' }}
-                  >
-                    Mark All Absent
-                  </button>
-                </div>
-
-                <div style={{ position: 'relative', marginBottom: '1rem' }}>
-                  <input
-                    type="text"
-                    placeholder="Search enrolled member..."
-                    value={memberSearchQuery}
-                    onChange={e => setMemberSearchQuery(e.target.value)}
-                    className={styles.inputField}
-                    style={{ paddingLeft: '2.2rem', fontSize: '0.85rem' }}
-                  />
-                  <Search size={14} color="var(--text-secondary)" style={{ position: 'absolute', left: '0.8rem', top: '50%', transform: 'translateY(-50%)' }} />
-                </div>
-
-                {/* Member Roster List */}
-                <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.4rem', paddingRight: '0.3rem' }}>
-                  {filteredMembers.map(member => {
-                    const isPresent = presentMemberIds.has(member.id);
-
-                    return (
-                      <div
-                        key={member.id}
-                        onClick={() => handleToggleMember(member.id)}
-                        className={`${styles.memberRow} ${isPresent ? styles.memberRowPresent : styles.memberRowAbsent}`}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                          <div style={{
-                            width: '32px',
-                            height: '32px',
-                            borderRadius: '50%',
-                            background: isPresent ? '#10b981' : '#334155',
-                            color: 'var(--text-primary)',
-                            fontWeight: 800,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: '0.85rem'
-                          }}>
-                            {member.name ? member.name.charAt(0).toUpperCase() : 'M'}
-                          </div>
-                          <div>
-                            <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-primary)' }}>
-                              {member.name || member.email}
-                            </div>
-                            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                              @{member.username || member.email?.split('@')[0]}
-                            </div>
-                          </div>
+                    {/* Top Row: Session Info + Attendance Summary Box */}
+                    <div className={styles.sessionTopRow}>
+                      <div className={styles.sessionInfo}>
+                        <div className={styles.sessionBadges}>
+                          <span className={styles.lessonTag}>{session.lessonCode}</span>
+                          <span
+                            className={
+                              isActive
+                                ? styles.badgeLive
+                                : isCompleted
+                                ? styles.badgeCompleted
+                                : styles.badgeUpcoming
+                            }
+                          >
+                            {isActive ? "Live" : session.status}
+                          </span>
                         </div>
 
-                        <div>
-                          {isPresent ? (
-                            <span style={{ color: '#10b981', fontWeight: 800, fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                              <CheckCircle size={14} /> Present
+                        <h3 className={styles.sessionTitle}>{session.title}</h3>
+
+                        <div className={styles.sessionMeta}>
+                          <span className={styles.metaItem}>
+                            <Calendar size={13} /> {session.date}
+                          </span>
+                          <span className={styles.metaItem}>
+                            <Clock size={13} /> {session.time || "15:30"} ({session.durationMinutes}m)
+                          </span>
+                          {session.location && (
+                            <span className={styles.metaItem}>
+                              <MapPin size={13} /> {session.location}
                             </span>
-                          ) : (
-                            <span style={{ color: '#64748b', fontSize: '0.8rem' }}>Absent</span>
                           )}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
 
-                {/* Save Footer */}
-                <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid rgba(255, 255, 255, 0.1)' }}>
-                  <button
-                    onClick={handleSaveAttendance}
-                    disabled={isSavingAttendance}
-                    className={styles.takeBtn}
-                    style={{ width: '100%', justifyContent: 'center', padding: '0.85rem', fontSize: '1rem' }}
-                  >
-                    {isSavingAttendance ? "Saving Attendance..." : `Save Attendance (${presentMemberIds.size} Present)`}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
+                      <div className={styles.attendanceBox}>
+                        <div className={styles.attendanceBoxTop}>
+                          <span className={styles.attendanceBoxLabel}>Students Present</span>
+                          <span className={styles.attendanceBoxCount}>
+                            {attendedCount} / {summary.totalStudents}
+                          </span>
+                        </div>
+                        <div className={styles.progressTrack}>
+                          <div
+                            className={styles.progressFill}
+                            style={{
+                              width: `${pct}%`,
+                              background:
+                                attendedCount === 0
+                                  ? "#d6cdc0"
+                                  : pct >= 75
+                                  ? "#059669"
+                                  : "#d97706",
+                            }}
+                          />
+                        </div>
+                        {(summary.late > 0 || summary.excused > 0) && (
+                          <div className={styles.attendanceMiniMeta}>
+                            {summary.late > 0 && <span>{summary.late} Late</span>}
+                            {summary.excused > 0 && <span>{summary.excused} Excused</span>}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Inline Date/Time Editor */}
+                    {editingDateSessionId === session.id && (
+                      <div className={styles.inlineEditBar}>
+                        <input
+                          type="date"
+                          value={editDateValue}
+                          onChange={(e) => setEditDateValue(e.target.value)}
+                          className={styles.inputField}
+                          style={{ width: "auto", padding: "0.4rem 0.65rem" }}
+                          aria-label="Edit session date"
+                        />
+                        <input
+                          type="time"
+                          value={editTimeValue}
+                          onChange={(e) => setEditTimeValue(e.target.value)}
+                          className={styles.inputField}
+                          style={{ width: "auto", padding: "0.4rem 0.65rem" }}
+                          aria-label="Edit session time"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingMetaId === session.id}
+                          onClick={() =>
+                            handleUpdateSessionMeta(session.id, {
+                              date: editDateValue,
+                              time: editTimeValue,
+                            })
+                          }
+                          className={styles.takeBtn}
+                          style={{ padding: "0.42rem 0.85rem" }}
+                        >
+                          {savingMetaId === session.id ? "Saving..." : "Save Date"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingDateSessionId(null)}
+                          className={styles.statusToggleBtn}
+                          style={{ padding: "0.42rem 0.75rem" }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Bottom Action Bar — Always Inside Card Borders */}
+                    <div className={styles.sessionActionsBar}>
+                      <div className={styles.actionGroupLeft}>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenAttendance(session)}
+                          className={styles.takeBtn}
+                        >
+                          <Users size={14} />
+                          {attendedCount > 0 || summary.excused > 0
+                            ? "Edit Attendance"
+                            : "Take Attendance"}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingDateSessionId(session.id);
+                            setEditDateValue(session.date || todayStr);
+                            setEditTimeValue(session.time || "15:30");
+                          }}
+                          className={styles.statusToggleBtn}
+                        >
+                          Change Date
+                        </button>
+
+                        {session.lessonId && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleClassUnlock(
+                                  session.lessonId,
+                                  unlockedClassIds,
+                                  userData?.name || "Admin"
+                                )
+                              }
+                              className={styles.statusToggleBtn}
+                              style={{
+                                color: slidesOpen ? "#065f46" : "#8a6214",
+                                borderColor: slidesOpen ? "#86efac" : "#e5cf99",
+                                background: slidesOpen ? "#ecfdf5" : "#fffcf3",
+                              }}
+                            >
+                              {slidesOpen ? <Unlock size={13} /> : <Lock size={13} />}
+                              {slidesOpen ? "Slides Open" : "Unlock Slides"}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleLaunchProjector(session.lessonId)}
+                              className={styles.projectorBtn}
+                            >
+                              <Tv size={14} />
+                              Slides
+                            </button>
+                          </>
+                        )}
+                      </div>
+
+                      <div className={styles.actionGroupRight}>
+                        {session.status === "upcoming" && (
+                          <button
+                            type="button"
+                            disabled={savingMetaId === session.id}
+                            onClick={() =>
+                              handleUpdateSessionMeta(session.id, { status: "active" })
+                            }
+                            className={styles.statusToggleBtn}
+                          >
+                            <Play size={13} /> Start
+                          </button>
+                        )}
+                        {session.status === "active" && (
+                          <button
+                            type="button"
+                            disabled={savingMetaId === session.id}
+                            onClick={() =>
+                              handleUpdateSessionMeta(session.id, { status: "completed" })
+                            }
+                            className={styles.statusToggleBtn}
+                            style={{ color: "#065f46", borderColor: "#86efac" }}
+                          >
+                            <CheckCircle size={13} /> Complete
+                          </button>
+                        )}
+                        {session.status === "completed" && (
+                          <button
+                            type="button"
+                            disabled={savingMetaId === session.id}
+                            onClick={() =>
+                              handleUpdateSessionMeta(session.id, { status: "upcoming" })
+                            }
+                            className={styles.statusToggleBtn}
+                          >
+                            Reopen
+                          </button>
+                        )}
+
+                        {confirmDeleteId === session.id ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={deletingId === session.id}
+                              onClick={() => handleDeleteSession(session.id)}
+                              className={styles.delConfirmBtn}
+                            >
+                              {deletingId === session.id ? "Deleting..." : "Confirm Delete"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className={styles.statusToggleBtn}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(session.id)}
+                            className={styles.delBtn}
+                            aria-label={`Delete ${session.lessonCode}`}
+                            title="Delete Session"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </>
       )}
 
       {/* TAB 2: STUDENT ATTENDANCE MATRIX */}
-      {activeTab === 'matrix' && (
+      {activeTab === "matrix" && (
         <div className={styles.matrixTableWrapper}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
+          <div className={styles.matrixToolbar}>
             <div>
-              <h2 style={{ fontSize: '1.3rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                Enrolled Student Participation Matrix
+              <h2 className={styles.sectionHeading}>
+                <Users size={18} color="#9c6f18" />
+                Student Attendance Matrix
               </h2>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                Cross-sectional audit showing every student’s participation record across all completed and scheduled classes.
+              <p className={styles.spotlightDesc} style={{ marginTop: "0.25rem" }}>
+                Attendance rate is calculated strictly across{" "}
+                <strong>{heldSessions.length} held sessions</strong> (upcoming Fridays are excluded).
+                Click any session column to edit its roster.
               </p>
             </div>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-              Completed Sessions: <strong>{progression.completedSessions.length}</strong>
+
+            <div className={styles.filterBar}>
+              <label className={styles.adminToggleLabel}>
+                <input
+                  type="checkbox"
+                  checked={includeAdminsInMatrix}
+                  onChange={(e) => setIncludeAdminsInMatrix(e.target.checked)}
+                />
+                Include Admins ({admins.length})
+              </label>
+
+              <div className={styles.searchWrap}>
+                <Search
+                  size={14}
+                  color="#7c6f64"
+                  style={{
+                    position: "absolute",
+                    left: "0.75rem",
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    pointerEvents: "none",
+                  }}
+                />
+                <input
+                  type="text"
+                  value={matrixSearch}
+                  onChange={(e) => setMatrixSearch(e.target.value)}
+                  placeholder="Filter student..."
+                  className={styles.inputField}
+                  style={{ paddingLeft: "2.15rem", paddingTop: "0.42rem", paddingBottom: "0.42rem" }}
+                />
+              </div>
             </div>
           </div>
 
-          {members.length === 0 ? (
-            <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-              No members enrolled yet.
-            </div>
+          {matrixPeople.length === 0 ? (
+            <div className={styles.emptyState}>No matching members found.</div>
           ) : (
             <table className={styles.matrixTable}>
               <thead>
                 <tr>
-                  <th className={styles.matrixHeaderSticky}>Student Name</th>
-                  <th>Attendance Rate</th>
-                  <th>Total Classes</th>
-                  {sessions.map(s => (
-                    <th key={s.id} title={`${s.lessonCode}: ${s.title} (${s.date})`}>
-                      <div style={{ fontSize: '0.7rem' }}>{s.lessonCode || 'CLASS'}</div>
-                      <div style={{ fontSize: '0.65rem', color: 'var(--text-secondary)' }}>{s.date.split('-').slice(1).join('/')}</div>
+                  <th className={styles.matrixHeaderSticky}>Student</th>
+                  <th>Rate (Held)</th>
+                  <th>Attended</th>
+                  {sessions.map((s) => (
+                    <th key={s.id} style={{ textAlign: "center" }}>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAttendance(s)}
+                        className={styles.matrixSessionBtn}
+                        title={`Edit attendance for ${s.lessonCode}: ${s.title} (${s.date})`}
+                      >
+                        <div style={{ fontSize: "0.72rem", fontWeight: 800 }}>
+                          {s.lessonCode || "CLASS"}
+                        </div>
+                        <div style={{ fontSize: "0.66rem", color: "#706359", fontWeight: 600 }}>
+                          {s.date.slice(5).replace("-", "/")}
+                        </div>
+                      </button>
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {members.map(member => {
-                  // Calculate member attendance
-                  let attendedCount = 0;
-                  const totalSessions = sessions.length;
-
-                  sessions.forEach(s => {
-                    const attended = (s.attendees || []).some(
-                      a => a === member.id || (member.email && a.toLowerCase() === member.email.toLowerCase())
-                    );
-                    if (attended) attendedCount++;
-                  });
-
-                  const pct = totalSessions > 0 ? Math.round((attendedCount / totalSessions) * 100) : 100;
+                {matrixPeople.map((person) => {
+                  let attendedHeld = 0;
+                  for (const s of heldSessions) {
+                    const st = getMemberAttendanceStatus(s, person.id, person.email);
+                    if (st === "present" || st === "late") attendedHeld++;
+                  }
+                  const pct =
+                    heldSessions.length > 0
+                      ? Math.round((attendedHeld / heldSessions.length) * 100)
+                      : 100;
 
                   return (
-                    <tr key={member.id}>
-                      <td className={styles.matrixHeaderSticky} style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                        <div>{member.name || member.email}</div>
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>@{member.username || 'user'}</div>
+                    <tr key={person.id}>
+                      <td className={styles.matrixHeaderSticky}>
+                        <div style={{ fontWeight: 700, color: "#231917", display: "flex", alignItems: "center", gap: "0.35rem" }}>
+                          {person.name}
+                          {person.role === "admin" && (
+                            <span className={styles.roleMiniTag}>Admin</span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: "0.73rem", color: "#706359" }}>
+                          @{person.username || person.email.split("@")[0]}
+                        </div>
                       </td>
                       <td>
-                        <span style={{
-                          fontWeight: 800,
-                          color: pct >= 80 ? '#10b981' : pct >= 60 ? '#9c6f18' : '#ef4444'
-                        }}>
-                          {pct}%
+                        <span
+                          style={{
+                            fontWeight: 800,
+                            color:
+                              heldSessions.length === 0
+                                ? "#706359"
+                                : pct >= 80
+                                ? "#065f46"
+                                : pct >= 50
+                                ? "#92400e"
+                                : "#991b1b",
+                          }}
+                        >
+                          {heldSessions.length === 0 ? "—" : `${pct}%`}
                         </span>
                       </td>
-                      <td>
-                        {attendedCount} / {totalSessions}
+                      <td style={{ color: "#4f443c", fontWeight: 600 }}>
+                        {attendedHeld} / {heldSessions.length}
                       </td>
-                      {sessions.map(s => {
-                        const attended = (s.attendees || []).some(
-                          a => a === member.id || (member.email && a.toLowerCase() === member.email.toLowerCase())
-                        );
-                        const isUpcoming = s.status === 'upcoming';
-
+                      {sessions.map((s) => {
+                        const st = getMemberAttendanceStatus(s, person.id, person.email);
+                        const held = isHeldSession(s);
+                        if (!held && st === "absent") {
+                          return (
+                            <td key={s.id} style={{ textAlign: "center" }}>
+                              <span className={`${styles.cellBadge} ${styles.cellUpcoming}`} title="Upcoming">
+                                —
+                              </span>
+                            </td>
+                          );
+                        }
+                        const badgeCls =
+                          st === "present"
+                            ? styles.cellP
+                            : st === "late"
+                            ? styles.cellL
+                            : st === "excused"
+                            ? styles.cellE
+                            : styles.cellA;
+                        const label =
+                          st === "present" ? "P" : st === "late" ? "L" : st === "excused" ? "E" : "A";
                         return (
-                          <td key={s.id} style={{ textAlign: 'center' }}>
-                            {attended ? (
-                              <span style={{ color: '#10b981', fontWeight: 800 }}>✓</span>
-                            ) : isUpcoming ? (
-                              <span style={{ color: '#64748b' }}>-</span>
-                            ) : (
-                              <span style={{ color: '#ef4444', fontWeight: 700 }}>✗</span>
-                            )}
+                          <td key={s.id} style={{ textAlign: "center" }}>
+                            <span className={`${styles.cellBadge} ${badgeCls}`} title={st}>
+                              {label}
+                            </span>
                           </td>
                         );
                       })}
@@ -1285,6 +1545,249 @@ export default function AdminAttendancePage() {
               </tbody>
             </table>
           )}
+        </div>
+      )}
+
+      {/* FIXED RIGHT SLIDE-OVER ATTENDANCE ROSTER DRAWER */}
+      {activeSession && (
+        <div
+          className={styles.drawerBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Attendance roster for ${activeSession.title}`}
+          onClick={() => {
+            setActiveSessionId(null);
+            setIsDirty(false);
+          }}
+        >
+          <div className={styles.drawerPanel} onClick={(e) => e.stopPropagation()}>
+            {/* Drawer Header */}
+            <div className={styles.drawerHeader}>
+              <div className={styles.drawerHeaderTop}>
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+                    <span className={styles.lessonTag}>{activeSession.lessonCode}</span>
+                    <span className={styles.spotlightDateChip}>
+                      <Calendar size={11} /> {activeSession.date}
+                    </span>
+                  </div>
+                  <h2 className={styles.drawerTitle}>{activeSession.title}</h2>
+                </div>
+                <button
+                  type="button"
+                  className={styles.drawerCloseBtn}
+                  onClick={() => {
+                    setActiveSessionId(null);
+                    setIsDirty(false);
+                  }}
+                  aria-label="Close attendance drawer"
+                >
+                  &times;
+                </button>
+              </div>
+
+              <div className={styles.summaryPillsRow}>
+                <span className={`${styles.summaryPill} ${styles.pillPresent}`}>
+                  Present: {drawerStudentSummary.present}
+                </span>
+                <span className={`${styles.summaryPill} ${styles.pillLate}`}>
+                  Late: {drawerStudentSummary.late}
+                </span>
+                <span className={`${styles.summaryPill} ${styles.pillExcused}`}>
+                  Excused: {drawerStudentSummary.excused}
+                </span>
+                <span className={`${styles.summaryPill} ${styles.pillAbsent}`}>
+                  Absent: {drawerStudentSummary.absent}
+                </span>
+              </div>
+            </div>
+
+            {/* Drawer Controls */}
+            <div className={styles.drawerControls}>
+              <div className={styles.drawerControlRow}>
+                <div style={{ display: "flex", gap: "0.45rem" }}>
+                  <button
+                    type="button"
+                    onClick={() => handleBatchSetStatus("present")}
+                    className={styles.statusToggleBtn}
+                    style={{
+                      color: "#065f46",
+                      borderColor: "#86efac",
+                      background: "#ecfdf5",
+                      padding: "0.38rem 0.72rem",
+                      fontSize: "0.78rem",
+                    }}
+                  >
+                    All Present
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleBatchSetStatus("absent")}
+                    className={styles.statusToggleBtn}
+                    style={{
+                      color: "#991b1b",
+                      borderColor: "#fecaca",
+                      background: "#fef2f2",
+                      padding: "0.38rem 0.72rem",
+                      fontSize: "0.78rem",
+                    }}
+                  >
+                    All Absent
+                  </button>
+                </div>
+
+                <label className={styles.adminToggleLabel}>
+                  <input
+                    type="checkbox"
+                    checked={includeAdminsInRoster}
+                    onChange={(e) => setIncludeAdminsInRoster(e.target.checked)}
+                  />
+                  Include Admins ({admins.length})
+                </label>
+              </div>
+
+              <div style={{ position: "relative" }}>
+                <Search
+                  size={14}
+                  color="#7c6f64"
+                  style={{
+                    position: "absolute",
+                    left: "0.78rem",
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    pointerEvents: "none",
+                  }}
+                />
+                <input
+                  type="text"
+                  placeholder="Search member name or username..."
+                  value={memberSearchQuery}
+                  onChange={(e) => setMemberSearchQuery(e.target.value)}
+                  className={styles.inputField}
+                  style={{ paddingLeft: "2.2rem", paddingTop: "0.52rem", paddingBottom: "0.52rem" }}
+                />
+              </div>
+            </div>
+
+            {/* Scrollable Roster Rows */}
+            <div className={styles.drawerBody}>
+              {filteredRosterPeople.length === 0 ? (
+                <div className={styles.emptyState}>No matching members found.</div>
+              ) : (
+                filteredRosterPeople.map((person) => {
+                  const status: AttendanceStatus = draftStatuses[person.id] || "absent";
+                  const rowCls =
+                    status === "present"
+                      ? styles.memberRowPresent
+                      : status === "late"
+                      ? styles.memberRowLate
+                      : status === "excused"
+                      ? styles.memberRowExcused
+                      : "";
+                  const avatarCls =
+                    status === "present"
+                      ? styles.avatarPresent
+                      : status === "late"
+                      ? styles.avatarLate
+                      : status === "excused"
+                      ? styles.avatarExcused
+                      : styles.avatarAbsent;
+
+                  return (
+                    <div key={person.id} className={`${styles.memberRow} ${rowCls}`}>
+                      <div className={styles.memberIdentity}>
+                        <div className={`${styles.avatarCircle} ${avatarCls}`}>
+                          {getInitials(person.name)}
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div className={styles.memberName}>
+                            <span>{person.name}</span>
+                            {person.role === "admin" && (
+                              <span className={styles.roleMiniTag}>Admin</span>
+                            )}
+                          </div>
+                          <div className={styles.memberHandle}>
+                            @{person.username || person.email.split("@")[0]}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className={styles.statusSegment} role="group" aria-label={`Status for ${person.name}`}>
+                        {(
+                          [
+                            { key: "present", label: "Present", cls: styles.segPresentActive },
+                            { key: "late", label: "Late", cls: styles.segLateActive },
+                            { key: "excused", label: "Excused", cls: styles.segExcusedActive },
+                            { key: "absent", label: "Absent", cls: styles.segAbsentActive },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => handleSetMemberStatus(person.id, opt.key)}
+                            className={`${styles.segBtn} ${status === opt.key ? opt.cls : ""}`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+
+              {/* Session Notes */}
+              <div style={{ marginTop: "0.75rem" }}>
+                <label htmlFor="session-notes-input" className={styles.inputLabel}>
+                  Session Notes (Optional)
+                </label>
+                <textarea
+                  id="session-notes-input"
+                  value={draftNotes}
+                  onChange={(e) => {
+                    setDraftNotes(e.target.value);
+                    setIsDirty(true);
+                  }}
+                  placeholder="Topics covered, hardware notes, or follow-ups..."
+                  className={styles.inputField}
+                  style={{ minHeight: "72px", resize: "vertical" }}
+                />
+              </div>
+            </div>
+
+            {/* Sticky Save Footer */}
+            <div className={styles.drawerFooter}>
+              {isDirty && (
+                <div className={styles.dirtyBanner}>
+                  Unsaved changes — click Save Attendance to apply atomically.
+                </div>
+              )}
+              <div className={styles.drawerFooterActions}>
+                <button
+                  type="button"
+                  disabled={isSavingAttendance}
+                  onClick={() => handleSaveAttendance(false)}
+                  className={styles.takeBtn}
+                  style={{ flex: 1, justifyContent: "center", padding: "0.76rem" }}
+                >
+                  {isSavingAttendance
+                    ? "Saving..."
+                    : `Save Attendance (${drawerStudentSummary.present + drawerStudentSummary.late}/${drawerStudentSummary.total})`}
+                </button>
+                {activeSession.status !== "completed" && (
+                  <button
+                    type="button"
+                    disabled={isSavingAttendance}
+                    onClick={() => handleSaveAttendance(true)}
+                    className={styles.projectorBtn}
+                    style={{ justifyContent: "center", padding: "0.76rem 0.95rem" }}
+                  >
+                    Save &amp; Complete
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

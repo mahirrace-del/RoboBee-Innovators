@@ -36,6 +36,7 @@ import {
 import {
   ScheduledClassSession,
   calculateScheduleProgression,
+  getMemberAttendanceRecord,
 } from "@/lib/scheduleAttendance";
 import { treasuryFetch } from "@/lib/treasuryClient";
 
@@ -69,7 +70,6 @@ export default function DashboardOverview() {
   } | null>(null);
   const [userNameByEmail, setUserNameByEmail] = useState<Record<string, string>>({});
   const [sessions, setSessions] = useState<ScheduledClassSession[]>([]);
-  const [attendanceCount, setAttendanceCount] = useState(0);
   const [notifications, setNotifications] = useState<any[]>([]);
 
   useEffect(() => {
@@ -216,19 +216,13 @@ export default function DashboardOverview() {
             instructor: data.instructor || "RoboBEE Faculty",
             location: data.location || "RoboBEE Lab",
             attendees: Array.isArray(data.attendees) ? data.attendees : [],
+            attendanceMap:
+              data.attendanceMap && typeof data.attendanceMap === "object"
+                ? data.attendanceMap
+                : undefined,
           };
         });
         setSessions(list);
-      },
-      () => {}
-    );
-
-    // 9. Member Attendance Count
-    const unsubAttendance = onSnapshot(
-      collection(db, "attendance"),
-      (snap) => {
-        const myAtt = snap.docs.filter((d) => d.data().userId === user.uid);
-        setAttendanceCount(myAtt.length);
       },
       () => {}
     );
@@ -243,9 +237,13 @@ export default function DashboardOverview() {
       unsubPayments();
       unsubExpenses();
       unsubSessions();
-      unsubAttendance();
     };
   }, [user, isAdmin]);
+
+  const attendanceCount = useMemo(() => {
+    if (!user) return 0;
+    return getMemberAttendanceRecord(sessions, user.uid, user.email || undefined).attendedCount;
+  }, [sessions, user]);
 
   // Derived Member Data
   const myTasks = useMemo(
