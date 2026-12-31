@@ -124,6 +124,7 @@ function BomStudioContent() {
   const [purchaseTxnRef, setPurchaseTxnRef] = useState("");
   const [purchaseReceiptUrl, setPurchaseReceiptUrl] = useState<string | null>(null);
   const [savingPurchase, setSavingPurchase] = useState(false);
+  const [purchaseError, setPurchaseError] = useState("");
 
   // Return Parts to Shelf Modal (Harvest)
   const [harvestBom, setHarvestBom] = useState<ProjectBom | null>(null);
@@ -431,6 +432,7 @@ function BomStudioContent() {
     setPurchaseMethod("Cash");
     setPurchaseTxnRef("");
     setPurchaseReceiptUrl(null);
+    setPurchaseError("");
     setPurchaseBom(bom);
   };
 
@@ -439,9 +441,10 @@ function BomStudioContent() {
     if (!purchaseBom) return;
     const selected = purchaseLines.filter((l) => l.included);
     if (selected.length === 0) {
-      flash("Select at least one purchased item.", true);
+      setPurchaseError("Select at least one purchased item.");
       return;
     }
+    setPurchaseError("");
     setSavingPurchase(true);
     try {
       const res = await treasuryFetch<{ grandTotal: number; fundingSource: string }>(
@@ -469,9 +472,12 @@ function BomStudioContent() {
         }.`
       );
       setPurchaseBom(null);
+      setPurchaseError("");
       await loadBoms();
     } catch (err: any) {
-      flash(err?.message || "Failed to record purchase.", true);
+      const msg = err?.message || "Failed to record purchase.";
+      setPurchaseError(msg);
+      flash(msg, true);
     } finally {
       setSavingPurchase(false);
     }
@@ -548,7 +554,13 @@ function BomStudioContent() {
 
   const purchasePreviewTotal = purchaseLines
     .filter((l) => l.included)
-    .reduce((s, l) => s + Number(l.qtyPurchased || 0) * Number(l.actualUnitPriceBdt || 0), 0);
+    .reduce(
+      (s, l) =>
+        s +
+        (Number(l.qtyPurchased || 0) + Number(l.extraShelfQty || 0)) *
+          Number(l.actualUnitPriceBdt || 0),
+      0
+    );
 
   return (
     <div className={styles.page}>
@@ -1417,6 +1429,23 @@ function BomStudioContent() {
                 }}
               />
             </label>
+
+            {purchaseError && (
+              <div
+                role="alert"
+                style={{
+                  padding: "0.65rem 0.85rem",
+                  borderRadius: 8,
+                  background: "#fef2f2",
+                  border: "1px solid #fecaca",
+                  color: "#991b1b",
+                  fontSize: "0.84rem",
+                  fontWeight: 600,
+                }}
+              >
+                {purchaseError}
+              </div>
+            )}
 
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <strong style={{ fontSize: "1rem", color: "#84243a" }}>

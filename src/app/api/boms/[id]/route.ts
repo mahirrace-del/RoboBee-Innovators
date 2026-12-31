@@ -493,7 +493,7 @@ export async function POST(
           const qty = Math.max(1, Math.floor(Number(r.qtyPurchased ?? item.quantity)));
           const extraShelfQty = Math.max(0, Math.floor(Number(r.extraShelfQty || 0)));
           const unitPrice = Math.max(0, Number(r.actualUnitPriceBdt ?? item.est_unit_price_bdt ?? 0));
-          return { item, qty, extraShelfQty, unitPrice, lineTotal: qty * unitPrice };
+          return { item, qty, extraShelfQty, unitPrice, lineTotal: (qty + extraShelfQty) * unitPrice };
         })
         .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
@@ -509,14 +509,14 @@ export async function POST(
       let competitionExpenseId: string | null = null;
       let ledgerTransactionId: string | null = null;
 
-      if (bom.funding_source === "competition" && bom.competition_id) {
+      if (bom.funding_source === "competition" && bom.competition_id && grandTotal > 0) {
         const ledgerId = await ensureCompetitionLedgerId(bom.competition_id, bom.competition_name || bom.title);
         const { data: compExp, error: ceErr } = await supabaseAdmin
           .from("competition_expenses")
           .insert({
             ledger_id: ledgerId,
             competition_id: bom.competition_id,
-            category: "Parts & Hardware",
+            category: "parts_hardware",
             title: expTitle,
             vendor,
             amount_bdt: grandTotal,
@@ -608,7 +608,7 @@ export async function POST(
           existingInv.push({ id: invId, name: line.item.part_name.trim(), price: line.unitPrice });
         }
 
-        await supabaseAdmin
+        const { error: updItemErr } = await supabaseAdmin
           .from("project_bom_items")
           .update({
             status: "purchased",
@@ -621,8 +621,9 @@ export async function POST(
             ledger_transaction_id: ledgerTransactionId,
           })
           .eq("id", line.item.id);
+        if (updItemErr) throw updItemErr;
 
-        await supabaseAdmin.from("inventory_allocations").insert({
+        const { error: allocErr } = await supabaseAdmin.from("inventory_allocations").insert({
           inventory_item_id: invId,
           part_name: line.item.part_name,
           category: normalizeInventoryCategory(line.item.category),
@@ -638,6 +639,7 @@ export async function POST(
           allocated_by_uid: caller.uid,
           allocated_by_name: caller.name,
         });
+        if (allocErr) throw allocErr;
       }
 
       // Check if any to_buy/requested/approved items remain
@@ -648,7 +650,11 @@ export async function POST(
         .in("status", ["to_buy", "requested", "approved"]);
 
       if (!remaining || remaining.length === 0) {
-        await supabaseAdmin.from("project_boms").update({ status: "procured" }).eq("id", bomId);
+        const { error: bomUpdErr } = await supabaseAdmin
+          .from("project_boms")
+          .update({ status: "procured" })
+          .eq("id", bomId);
+        if (bomUpdErr) throw bomUpdErr;
       }
 
       await logAudit({

@@ -124,27 +124,29 @@ export async function POST(
         ledger = created;
       }
 
-      const { data: ceRow, error: ceErr } = await supabaseAdmin
-        .from("competition_expenses")
-        .insert({
-          ledger_id: ledger.id,
-          competition_id: claim.competition_id,
-          category: "Emergency Member Purchase",
-          title: `${claim.title} (Claim: ${claim.submitted_by_name})`,
-          amount_bdt: amountTotal,
-          paid_via: "Reimbursement",
-          txn_ref: claim.receipt_ref || null,
-          receipt_path: claim.receipt_path || null,
-          spent_date: new Date().toISOString(),
-          notes: claim.notes || reviewNote,
-          status: "posted",
-          recorded_by_uid: caller.uid,
-          recorded_by_name: caller.name,
-        })
-        .select("*")
-        .single();
-      if (ceErr) throw ceErr;
-      competitionExpenseId = ceRow.id;
+      if (amountTotal > 0) {
+        const { data: ceRow, error: ceErr } = await supabaseAdmin
+          .from("competition_expenses")
+          .insert({
+            ledger_id: ledger.id,
+            competition_id: claim.competition_id,
+            category: "parts_hardware",
+            title: `${claim.title} (Claim: ${claim.submitted_by_name})`,
+            amount_bdt: amountTotal,
+            paid_via: "Reimbursement",
+            txn_ref: claim.receipt_ref || null,
+            receipt_path: claim.receipt_path || null,
+            spent_date: new Date().toISOString(),
+            notes: claim.notes || reviewNote,
+            status: "posted",
+            recorded_by_uid: caller.uid,
+            recorded_by_name: caller.name,
+          })
+          .select("*")
+          .single();
+        if (ceErr) throw ceErr;
+        competitionExpenseId = ceRow.id;
+      }
       sourceLabel = `Competition Pool (${claim.competition_name || "Event"})`;
     } else {
       const { accounts } = await getAccountsAndCategories();

@@ -582,7 +582,7 @@ export function CompetitionFinanceDrawer({
                                 <div style={{ fontSize: "0.72rem", color: "#b91c1c" }}>VOIDED: {ex.void_reason}</div>
                               )}
                             </td>
-                            <td><span className={`${styles.badge} ${styles.badgeGray}`}>{EXPENSE_CATEGORY_LABELS[ex.category]}</span></td>
+                            <td><span className={`${styles.badge} ${styles.badgeGray}`}>{EXPENSE_CATEGORY_LABELS[ex.category] || ex.category}</span></td>
                             <td style={{ fontSize: "0.79rem", color: "#6f665e" }}>{ex.vendor || "—"} · {ex.paid_via}</td>
                             <td style={{ textAlign: "right", fontFamily: "var(--font-mono)", fontWeight: 800, color: "#b91c1c" }}>
                               -{formatBdt(ex.amount_bdt)}
